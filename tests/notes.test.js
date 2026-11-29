@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bodyNote, cycleNote, toldFact } from '../src/core/notes.js';
+import { readMood } from '../src/core/mood.js';
+
+const TZ = 'America/Sao_Paulo';
+const NOW = new Date('2026-11-29T00:05:00Z'); // 9:05 PM there
+const need = (value, extra = {}) => ({ value, rate: 10, factors: [], next: null, recent: [], told: null, updatesToday: 0, updatesMax: 12, ...extra });
+const told = (text, at = '2026-11-28T23:00:00Z') => ({ text, at });
+const minutesBefore = (m) => new Date(NOW.getTime() - m * 60000).toISOString();
+
+test('a band change sends the whole body as it is now, with the clock time', () => {
+  const needs = { hunger: need(34), thirst: need(38, { told: told('Thirsty') }), bladder: need(12, { told: told('Needs to go badly') }), desire: need(45) };
+  const note = bodyNote({ needs, note: null, bladderToldAt: minutesBefore(60), now: NOW, tz: TZ });
+  assert.equal(note.text, '[body, 9:05 PM] Hunger: hungry (34) · Thirst: thirsty (38) · Bladder: at the limit (12) · Desire: a bit high (45)');
+  assert.deepEqual(note.causes, ['hunger', 'bladder', 'desire']);
+  assert.deepEqual(note.changed, ['hunger', 'bladder', 'desire']);
+});
+
+test('nothing new: no note, until the last one is 30 minutes from running out', () => {
+  const needs = { hunger: need(34, { told: told('Hungry') }) };
+  assert.equal(bodyNote({ needs, note: { text: 'x', at: minutesBefore(60) }, bladderToldAt: null, now: NOW, tz: TZ }), null);
+  const renewed = bodyNote({ needs, note: { text: 'x', at: minutesBefore(150) }, bladderToldAt: null, now: NOW, tz: TZ });
+  assert.equal(renewed.text, '[body, 9:05 PM] Hunger: hungry (34)');
+  assert.deepEqual(renewed.causes, []);
+});
+
+test('the daily cap, and the bladder: silent above 30, and 30 minutes between its notices', () => {
+  assert.equal(toldFact('bladder', 35), 'Fine');
+  assert.equal(toldFact('bladder', 25), 'Needs to go badly');
+  assert.equal(bodyNote({ needs: { hunger: need(34, { updatesToday: 12 }) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null);
+  assert.equal(bodyNote({ needs: { bladder: need(40) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null);
+  const soon = { bladder: need(12, { told: told('Needs to go badly') }) };
+  assert.equal(bodyNote({ needs: soon, note: null, bladderToldAt: minutesBefore(10), now: NOW, tz: TZ }), null);
+  assert.deepEqual(bodyNote({ needs: soon, note: null, bladderToldAt: minutesBefore(31), now: NOW, tz: TZ }).causes, ['bladder']);
+});
+
+test('back to fine after a note: the Kin hears that nothing is pressing', () => {
+  const needs = { hunger: need(80, { told: told('Hungry') }), thirst: need(70) };
+  const note = bodyNote({ needs, note: { text: 'x', at: minutesBefore(60) }, bladderToldAt: null, now: NOW, tz: TZ });
+  assert.equal(note.text, '[body, 9:05 PM] Nothing pressing: every need is fine.');
+  assert.deepEqual(note.changed, ['hunger']);
+  assert.equal(bodyNote({ needs: { hunger: need(80) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null, 'never told: nothing to say');
+});
+
+test('the cycle: a note when the phase changes, renewed once a day while in a phase', () => {
+  const pms = { phase: 'pms', day: 25, length: 28 };
+  assert.deepEqual(cycleNote({ cycle: pms, note: null, now: NOW }), { text: '[cycle] PMS (day 25 of 28).', phase: 'pms' });
+  assert.equal(cycleNote({ cycle: pms, note: { phase: 'pms', at: minutesBefore(600) }, now: NOW }), null);
+  assert.ok(cycleNote({ cycle: pms, note: { phase: 'pms', at: minutesBefore(24 * 60 - 20) }, now: NOW }));
+  assert.equal(cycleNote({ cycle: { phase: 'none', day: 8, length: 28 }, note: null, now: NOW }), null);
+  assert.equal(cycleNote({ cycle: { phase: 'none', day: 8, length: 28 }, note: { phase: 'period', at: minutesBefore(60) }, now: NOW }).text, '[cycle] No period, PMS or fertile window now (day 8 of 28).');
+  assert.equal(cycleNote({ cycle: null, note: null, now: NOW }), null);
+});
+
+test('the mood is read from one line of JSON, with narration around it, and turned to the nearest of the list', () => {
+  assert.deepEqual(readMood('{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again"}'),
+    { ok: true, mood: { mood: 'irritated', intensity: 6, about: 'someone else', cause: 'my sister cancelled our lunch again' } });
+  assert.equal(readMood('*sighs* Fine. {"mood":"Annoyed","intensity":14,"about":"me","cause":"rain"}').mood.mood, 'irritated');
+  assert.equal(readMood('{"mood":"Annoyed","intensity":14,"about":"me","cause":"rain"}').mood.intensity, 10);
+  assert.equal(readMood('{"mood":"annoyed","about":"me"}').mood.about, 'myself');
+  assert.deepEqual(readMood('{"mood":"fine","intensity":7}').mood, { mood: 'fine', intensity: 1, about: 'nothing in particular', cause: '' });
+});
+
+test('a mood that cannot be used: roleplay, a mood off the list, the example copied', () => {
+  assert.equal(readMood('*She smiles warmly at you.* "I am doing great!"').ok, false);
+  assert.equal(readMood('{"mood":"sleepy-ish","intensity":3}').ok, false);
+  const copy = readMood('{"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}');
+  assert.deepEqual(copy, { ok: false, error: 'The answer copied the example.' });
+});

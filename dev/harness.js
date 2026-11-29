@@ -1,8 +1,12 @@
-// The dev harness: a stand-in for Kindroid around the real screen, speaking the page side of the screen protocol
-// (kins, files.read, files.write, action), as in the Kindroid guide. The run is not written yet, so the action is
-// played here: "read" refreshes the reading time, "start" asks the first-activation question, "track" starts tracking.
-// Browser checks drive it through window.dev.
-import { SCENES, trackingFrom, _parts } from '/dev/scenes.js';
+// The dev harness: a stand-in for Kindroid around the real screen, running the real program (run/program.js).
+//   - the page side of the screen protocol (kins, files.read, files.write, action), as in the Kindroid guide;
+//   - the run side: the `kin` functions program.js expects (files, kins, ask, tell), with a stand-in Kin whose answers
+//     are the text boxes on the page;
+//   - time: "Run the 15-minute start now", or "Let time pass" (the saved times move back, then one start runs).
+// Browser checks drive it through window.dev. Relative imports: the same page works from npm start and as a preview.
+import { runProgram } from '../run/program.js';
+import { promptKind } from '../src/core/prompts.js';
+import { SCENES, ANSWERS } from './scenes.js';
 
 const STORE = 'kinstate-dev';
 const frame = document.getElementById('frame');
@@ -10,15 +14,59 @@ const $ = (id) => document.getElementById(id);
 const tz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } })();
-const state = { files: new Map(Object.entries(saved.files || {})), kins: saved.kins || [], scene: saved.scene || 'rough-day', actionDelayMs: 700 };
-const persist = () => localStorage.setItem(STORE, JSON.stringify({ files: Object.fromEntries(state.files), kins: state.kins, scene: state.scene }));
+const state = { files: new Map(Object.entries(saved.files || {})), kins: saved.kins || [], scene: saved.scene || 'new', actionDelayMs: 400, calls: [] };
+const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ files: Object.fromEntries(state.files), kins: state.kins, scene: state.scene })); } catch { /* still works, it only forgets on reload */ } };
 
-function log(...entry) {
+function log(kind, ...entry) {
+  state.calls.push([kind, ...entry]);
   const li = document.createElement('li');
-  li.textContent = entry.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('  ').slice(0, 300);
+  if (kind === 'kin tell') li.className = 'tell';
+  if (kind.startsWith('kin end')) li.className = 'end';
+  li.textContent = [kind, ...entry].map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('  ').slice(0, 400);
   $('log').prepend(li);
 }
 
+// ---------------------------------------------------------------- the stand-in Kin and `kin` for the run
+const kin = {
+  async get(path) { return state.files.has(path) ? state.files.get(path) : null; },
+  async put(path, text) { state.files.set(path, text); persist(); },
+  async kins() { return state.kins; },
+  async ask(prompt, { kin: id } = {}) {
+    const kind = promptKind(prompt);
+    log('kin ask', kind, id);
+    await new Promise((r) => setTimeout(r, 250));
+    const mode = $('kindroid').value;
+    if (mode === 'busy') throw new Error('kin ask failed: 429 busy');
+    if (mode === 'maintenance') throw new Error('kin ask failed: Kindroid is under scheduled maintenance');
+    return $(`a-${kind}`).value;
+  },
+  async tell(fact, opts) { log('kin tell', fact, `--key ${opts.key} --ttl ${opts.ttl}`); },
+};
+
+async function run(event) {
+  log('run', event);
+  const r = await runProgram({ event, kin, log: (m) => log('stderr', m) });
+  log(r.ok ? 'kin end' : 'kin end --failed', r.message);
+  return r;
+}
+
+// ---------------------------------------------------------------- time
+const ISO = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
+function shiftTimes(value, ms) {
+  if (typeof value === 'string') return ISO.test(value) ? new Date(Date.parse(value) - ms).toISOString() : value;
+  if (Array.isArray(value)) return value.map((v) => shiftTimes(v, ms));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shiftTimes(v, ms)]));
+  return value;
+}
+/** As if `hours` had gone by: every time in status.json moves back, then one 15-minute start runs. */
+async function pass(hours) {
+  const body = state.files.get('status.json');
+  if (body) { state.files.set('status.json', JSON.stringify(shiftTimes(JSON.parse(body), hours * 3600e3))); persist(); }
+  log('time', `${hours} h passed`);
+  return run({ trigger: 'schedule' });
+}
+
+// ---------------------------------------------------------------- scenes
 function loadScene(id) {
   const scene = SCENES.find((s) => s.id === id) || SCENES[0];
   const { status, settings } = scene.build(Date.now(), tz());
@@ -31,40 +79,6 @@ function loadScene(id) {
   frame.contentWindow.location.reload();
 }
 
-// ---------------------------------------------------------------- the action, played here until the run exists
-function readStatus() { try { return JSON.parse(state.files.get('status.json') || '{}'); } catch { return {}; } }
-function writeStatus(status) { state.files.set('status.json', JSON.stringify(status)); persist(); }
-
-async function playAction(input) {
-  await new Promise((r) => setTimeout(r, state.actionDelayMs));
-  const mode = $('kindroid').value;
-  if (mode === 'down') return null;
-  const status = readStatus();
-  const now = Date.now();
-  const entry = status.kins && status.kins[input.kin];
-  if (!entry) return { ok: false, summary: 'This Kin is not attached.' };
-  if (mode === 'fail') {
-    entry.error = 'Kindroid answered with an error (503). KinState tries again at the next check, in 15 minutes.';
-    writeStatus(status);
-    return { ok: false, summary: entry.error };
-  }
-  entry.error = null;
-  if (input.op === 'start') {
-    status.kins[input.kin] = _parts.firstActivation(now);
-    writeStatus(status);
-    // The line that could not be read is asked again, and comes back a few seconds later.
-    setTimeout(() => { const s = readStatus(); if (s.kins[input.kin] && s.kins[input.kin].phase === 'bootstrap') { s.kins[input.kin] = _parts.firstActivation(Date.now(), { desireRead: true }); writeStatus(s); log('run', 'the Desire line was read on the second try'); } }, 4000);
-  } else if (input.op === 'track') {
-    status.kins[input.kin] = trackingFrom(entry, now);
-    writeStatus(status);
-  } else {
-    entry.lastReadAt = new Date(now).toISOString();
-    entry.nextCheckAt = new Date(now + 15 * 60000).toISOString();
-    writeStatus(status);
-  }
-  return { ok: true, summary: 'Done.' };
-}
-
 // ---------------------------------------------------------------- the page side of the screen protocol
 const reply = (m) => frame.contentWindow.postMessage(m, '*');
 window.addEventListener('message', async (e) => {
@@ -73,12 +87,13 @@ window.addEventListener('message', async (e) => {
   if (!m || typeof m.kin !== 'string') return;
   if (m.kin === 'kins') reply({ kin: 'kins', ok: true, kins: state.kins });
   else if (m.kin === 'files.read') reply({ kin: 'files.read', path: m.path, body: state.files.has(m.path) ? state.files.get(m.path) : null });
-  else if (m.kin === 'files.write') { state.files.set(m.path, m.body); persist(); log('screen files.write', m.path, m.body); reply({ kin: 'files.write', path: m.path, ok: true }); }
+  else if (m.kin === 'files.write') { state.files.set(m.path, m.body); persist(); log('screen files.write', m.path); reply({ kin: 'files.write', path: m.path, ok: true }); }
   else if (m.kin === 'action') {
     log('screen action', m.name, m.input);
-    const r = await playAction(m.input || {});
-    if (r) reply({ kin: 'action', name: m.name, ok: r.ok, summary: r.summary });
-    else log('kindroid', 'did not answer');
+    if ($('kindroid').value === 'silent') { log('kindroid', 'does not answer'); return; }
+    await new Promise((r) => setTimeout(r, state.actionDelayMs));
+    const r = await run({ trigger: 'action', action: m.name, input: m.input });
+    reply({ kin: 'action', name: m.name, ok: r.ok, summary: r.message });
   }
 });
 
@@ -87,6 +102,11 @@ $('scene').append(...SCENES.map((s) => Object.assign(document.createElement('opt
 $('scene').value = state.scene;
 $('load').addEventListener('click', () => loadScene($('scene').value));
 $('reload').addEventListener('click', () => frame.contentWindow.location.reload());
+$('tick').addEventListener('click', () => run({ trigger: 'schedule' }));
+for (const b of document.querySelectorAll('[data-pass]')) b.addEventListener('click', () => pass(Number(b.dataset.pass)));
+$('a-bootstrap').value = ANSWERS.bootstrap;
+$('a-again').value = ANSWERS.again;
+$('a-mood').value = ANSWERS.mood;
 if (!state.files.size) loadScene(state.scene);
 
 // ---------------------------------------------------------------- for browser checks
@@ -94,6 +114,16 @@ window.dev = {
   state,
   scene: loadScene,
   files: () => Object.fromEntries(state.files),
+  status: () => JSON.parse(state.files.get('status.json') || '{"kins":{}}'),
+  answers({ bootstrap, again, mood } = {}) {
+    if (bootstrap !== undefined) $('a-bootstrap').value = bootstrap;
+    if (again !== undefined) $('a-again').value = again;
+    if (mood !== undefined) $('a-mood').value = mood;
+  },
   kindroid(mode) { $('kindroid').value = mode; },
+  tick: () => run({ trigger: 'schedule' }),
+  pass,
+  asks: () => state.calls.filter((c) => c[0] === 'kin ask').map((c) => c[1]),
+  tells: () => state.calls.filter((c) => c[0] === 'kin tell').map((c) => c[1]),
   reloadScreen() { frame.contentWindow.location.reload(); },
 };

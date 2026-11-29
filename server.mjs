@@ -1,6 +1,7 @@
 // Dev server, zero dependencies: `npm start`, then open http://localhost:5173
 // It serves the dev harness (a stand-in for Kindroid, dev/) at /, and what the harness loads: the screen (screen/), the
-// shared logic (src/) and the sample files (the run comes later). Local machine only.
+// shared logic (src/), the run's program (run/program.js, the same code Kindroid runs) and the sample files.
+// Local machine only.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -13,7 +14,7 @@ const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8',
 };
-const PUBLIC = ['dev', 'screen', 'src', 'sample'];
+const PUBLIC = ['dev', 'screen', 'src', 'run', 'sample'];
 
 export function createAppServer() {
   return createServer(async (req, res) => {

@@ -15,27 +15,39 @@ KinState is one app, a Kindroid Workshop program, built on the structure of Clot
 
 - **The screen** (`src/screen/`, built into `screen/app.js`): Status, need detail, while you were away, the Kin's
   profile and the first activation. It reads `status.json` and writes `settings.json`.
-- **Not yet:** the run (`main.js`, `run/program.js`) that computes the needs and talks to the Kin, and the generated
-  `kin.json`. Until then, the dev harness (`npm start`) plays the run with ready-made scenes.
+- **The run** (`main.js`, `run/program.js`, `src/core/`): the first activation (`op: start`, `op: track`), the engine
+  every 15 minutes and on Update status (`op: read`), the notes to the Kin (`kin tell`) and the mood (`kin ask`).
+  The dev harness (`npm start`) runs this same program in the browser with a stand-in Kin.
+- **Not yet:** reading what the Kin does in the chat (so the needs only go down), health, the day while away.
+
+## Installing in Kindroid: only one way
+
+As in Clotheskin: the Workshop agent opens each file from GitHub's raw address **pinned to a commit**, step by step.
+`COMO-INSTALAR.md` has the messages; `npm run install-prompt` prints them for the pushed commit. The file list is
+computed from the imports. Always send all of them together.
 
 ## Before delivering
 
 ```bash
-npm run build   # regenerates screen/app.js
-npm run check   # tests, and screen/app.js up to date
+npm run build   # regenerates screen/app.js, kin.json and COMO-INSTALAR.md
+npm run check   # tests, and the generated files up to date
 npm start       # the dev harness: http://localhost:5173
 ```
 
 ## Invariants
 
-- **Generated files are never edited by hand:** `screen/app.js`. Change `src/` and run `npm run build`.
+- **Generated files are never edited by hand:** `screen/app.js`, `kin.json`, `COMO-INSTALAR.md`. Change `src/` or
+  `scripts/` and run `npm run build`.
 - No runtime dependencies in the root `package.json`.
-- `src/core/` never imports from Node; `src/screen/` only through the bundler's rules (named imports and exports,
-  Safari 14.1, no browser storage, no innerHTML except the built-in icons).
+- Only `main.js` and `run/kin.js` import from Node: `run/program.js` and `src/core/` run in the browser too (the
+  harness). `src/screen/` only through the bundler's rules (named imports and exports, Safari 14.1, no browser
+  storage, no innerHTML except the built-in icons).
+- **What leaves the run** (`kin end`, logs, `status.json` errors) is in fixed words: never the Kin's words, its mood or
+  its body, and never Kindroid's own error text (`src/core/errors.js`).
 - One writer per file: the screen writes `settings.json`, the run writes `status.json`. Both are normalized on every
   read (`src/core/state.js`), so a damaged file falls back to defaults instead of breaking anything.
 - **The rule of what the app tells the Kin** (spec, section 1): only what depends on time passed or on things that
   happened off screen, and is a fact about the body or the world. The Kin's mood is read and shown to the person,
   never told back to the Kin.
-- Language: code, comments and `README.md` in English; documents for the person (`docs/`) in Portuguese; prompts to
-  the Kin in English; the screen's text in English.
+- Language: code, comments and `README.md` in English; documents for the person (`docs/`, `COMO-INSTALAR.md`) in
+  Portuguese; prompts to the Kin and to the Workshop agent in English; the screen's text in English.

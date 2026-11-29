@@ -15,3 +15,9 @@ select { width: 100%; font: inherit; font-size: 13px; padding: 6px 8px; border: 
 button { font: inherit; padding: 8px 14px; border-radius: 999px; border: 1px solid #b5432f; background: #c7503c; color: #fff; cursor: pointer; justify-self: start; }
 button.quiet { background: transparent; color: #9a3624; }
 .log ol { margin: 0; padding-left: 18px; max-height: 300px; overflow: auto; font: 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+textarea { width: 100%; font: 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 6px 8px; border: 1px solid #d6cdc3; border-radius: 8px; background: #fff; resize: vertical; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+.hint { margin: 0; color: #6b655b; font-size: 12.5px; }
+code { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.log li.tell { color: #2b6e47; font-weight: 600; }
+.log li.end { color: #9a3624; }

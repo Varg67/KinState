@@ -1,6 +1,10 @@
-// Scenes for the dev harness (npm start): what the run (still to come) would have written. Each scene builds the two
-// files and the attached Kins for a given "now", so relative times ("40 minutes ago") always read right.
-// The numbers of the rough day are the ones of the canvas and of the spec: they add up from screen to screen.
+// Scenes for the dev harness (npm start): where to start. "Just attached" is the real beginning: from there the real
+// run (run/program.js) asks, reads and tracks. The other scenes are files as the run would have written them, to see
+// every state of the screen at once; each builds the two files and the attached Kins for a given "now", so relative
+// times ("40 minutes ago") always read right. The numbers of the rough day are the canvas's and the spec's.
+import { APP_VERSION } from '../src/core/constants.js';
+import { ASKED_NEEDS } from '../src/core/prompts.js';
+import { bootstrapRecord } from '../src/core/tracker.js';
 
 const MIN = 60000;
 
@@ -116,37 +120,18 @@ function quietDay(now) {
   };
 }
 
-/** The first activation of Bianca: six answers read, Desire being asked again, Fun not asked. */
-function firstActivation(now, { desireRead = false } = {}) {
-  return {
-    name: 'Bianca',
-    phase: 'bootstrap',
-    lastReadAt: new Date(now).toISOString(),
-    bootstrap: {
-      answers: [
-        { need: 'hunger', answer: 'Pasta with chicken · 3 h ago · normal', start: 60 },
-        { need: 'thirst', answer: 'Iced coffee · 1 h ago · glass · caffeinated', start: 55 },
-        { need: 'energy', answer: 'Slept 6 h · ended 4 h ago · okay · no naps', start: 60 },
-        { need: 'bladder', answer: 'Bathroom 1.5 h ago · the coffee came after', start: 63 },
-        { need: 'hygiene', answer: 'Shower 26 h ago · ordinary activity', start: 34 },
-        { need: 'social', answer: 'With friends · ended 5 h ago · long', start: 60 },
-        { need: 'fun', asked: false, start: 70 },
-        desireRead ? { need: 'desire', answer: 'Low', start: 65 } : { need: 'desire', retrying: true },
-      ],
-    },
+/** The first activation of Bianca, read by the real reader: six answers read, Desire being asked again, Fun not asked. */
+function firstActivation(now) {
+  const facts = {
+    hunger: { food: 'pasta with chicken', hoursAgo: 3, portion: 'normal' },
+    thirst: { drink: 'iced coffee', hoursAgo: 1, amount: 'glass', type: 'caffeinated' },
+    energy: { slept: 6, endedAgo: 4, still: false, quality: 'okay', naps: 0 },
+    bladder: { hoursAgo: 1.5 },
+    hygiene: { hoursAgo: 26, since: 'ordinary' },
+    social: { hoursAgo: 5, spent: 'long' },
   };
-}
-
-/** After Start tracking: the first-activation values become the needs. */
-export function trackingFrom(entry, now) {
-  const t = clockFor(now);
-  const rates = { hunger: 10, thirst: 9, energy: 5, bladder: 15, hygiene: 3, fun: 4, social: 4, desire: 3 };
-  const needs = {};
-  for (const a of entry.bootstrap.answers) {
-    const value = a.start == null ? 70 : a.start;
-    needs[a.need] = need(value, rates[a.need], [['Base rate', `${rates[a.need]} / h`], ['Now', `${rates[a.need]} / h`]], { updatesMax: 8 });
-  }
-  return { name: entry.name, phase: 'tracking', lastReadAt: t.ago(0), nextCheckAt: t.ahead(15), inChatSince: t.ago(5), needs, tellsToday: 0 };
+  const at = new Date(now);
+  return { name: 'Bianca', phase: 'bootstrap', lastReadAt: at.toISOString(), bootstrap: bootstrapRecord({ facts, at, asked: ASKED_NEEDS, waiting: ['desire'] }) };
 }
 
 const bianca = { id: 'kin-bianca', name: 'Bianca' };
@@ -159,37 +144,37 @@ const biancaProfile = (now) => ({
 
 export const SCENES = [
   {
+    id: 'new', title: 'Bianca: just attached (start here: the real run asks her)', kins: [bianca],
+    build: (now, tz) => ({
+      status: { v: 1, runVersion: APP_VERSION, kins: { [bianca.id]: { name: 'Bianca', phase: 'new' } } },
+      settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: {} },
+    }),
+  },
+  {
     id: 'rough-day', title: 'Bianca: a rough day (a cold, PMS, at the limit)', kins: [bianca, theo],
     build: (now, tz) => ({
-      status: { v: 1, runVersion: '0.1.0', kins: { [bianca.id]: roughDay(now), [theo.id]: quietDay(now) } },
+      status: { v: 1, runVersion: APP_VERSION, kins: { [bianca.id]: roughDay(now), [theo.id]: quietDay(now) } },
       settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: { [bianca.id]: biancaProfile(now), [theo.id]: { libido: 'none', relation: 'friend' } } },
     }),
   },
   {
     id: 'first-activation', title: 'Bianca: first activation (Desire asked again)', kins: [bianca],
     build: (now, tz) => ({
-      status: { v: 1, runVersion: '0.1.0', kins: { [bianca.id]: firstActivation(now) } },
+      status: { v: 1, runVersion: APP_VERSION, kins: { [bianca.id]: firstActivation(now) } },
       settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: { [bianca.id]: biancaProfile(now) } },
-    }),
-  },
-  {
-    id: 'new', title: 'Bianca: just attached, nothing asked yet', kins: [bianca],
-    build: (now, tz) => ({
-      status: { v: 1, runVersion: '0.1.0', kins: { [bianca.id]: { name: 'Bianca', phase: 'new' } } },
-      settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: {} },
     }),
   },
   {
     id: 'quiet-day', title: 'Theo: a quiet day (all fine, no Desire), sage theme', kins: [theo],
     build: (now, tz) => ({
-      status: { v: 1, runVersion: '0.1.0', kins: { [theo.id]: quietDay(now) } },
+      status: { v: 1, runVersion: APP_VERSION, kins: { [theo.id]: quietDay(now) } },
       settings: { v: 1, kinId: theo.id, theme: 'sage', tz, tellBody: true, profiles: { [theo.id]: { libido: 'none', relation: 'friend' } } },
     }),
   },
   {
     id: 'pick', title: 'Two Kins attached, none selected yet', kins: [bianca, theo],
     build: (now, tz) => ({
-      status: { v: 1, runVersion: '0.1.0', kins: { [bianca.id]: roughDay(now), [theo.id]: quietDay(now) } },
+      status: { v: 1, runVersion: APP_VERSION, kins: { [bianca.id]: roughDay(now), [theo.id]: quietDay(now) } },
       settings: { v: 1, kinId: null, theme: 'warm', tz, tellBody: true, profiles: {} },
     }),
   },
@@ -199,4 +184,18 @@ export const SCENES = [
   },
 ];
 
-export const _parts = { firstActivation, roughDay, quietDay };
+
+/** What the stand-in Kin answers at first (editable in the harness): Bianca's lines, one of them unreadable. */
+export const ANSWERS = {
+  bootstrap: [
+    'Last food eaten: pasta with chicken | Hours ago: 3 | Portion: normal',
+    'Last drink: iced coffee | Hours ago: 1 | Amount consumed: glass | Type: caffeinated',
+    'Main sleep: 6 h | Main sleep ended: 4 h ago | Sleep quality: okay | Naps since: 0 h total',
+    'Last bathroom: 1.5 hours ago',
+    'Last shower: 26 hours ago | Since then: ordinary activity',
+    'Last social interaction with someone other than the user: 5 hours ago | Time spent: long',
+    'Current sexual desire: depends on the day, honestly',
+  ].join('\n'),
+  again: 'Current sexual desire: low',
+  mood: '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again"}',
+};

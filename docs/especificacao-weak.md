@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 2 · 28 nov 2026**
+**Versão 3 · 29 nov 2026** · o código é o KinState 0.2.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -27,6 +27,23 @@ Este documento foi escrito para ser lido sem contexto prévio, inclusive por out
 | Contrato com o futuro Planner (pressões saem, eventos concluídos entram) | 9.6 | Proposta |
 | Capacidades do Kindroid confirmadas pelo Clotheskin | 12 | Confirmado |
 | **Envio por agendamento: na weak, checagem e leitura fixas a cada 15 minutos**; a régua ajustável fica pra depois | 4 | Decidido |
+
+### 0.1 O que mudou na versão 3 (a execução, KinState 0.2.0)
+
+Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são escolhas minhas: revise.
+
+| Mudança | Seção | Status |
+|---|---|---|
+| A execução existe: manifesto, entrada, perguntas, motor, notas ao Kin e leitura do mood | 2.5 | Feito |
+| O sono, durante o acompanhamento, vem da **agenda da ficha** (`sleepFrom`–`sleepTo`) | 2.5, 6.3 | Feito no código |
+| O motor guarda os valores **com decimais**; a tela mostra o número inteiro | 2.5, 12.3 | Feito no código |
+| Nota do corpo: chave `body`, prazo de **3 h**, renovada 30 min antes de vencer; lista **tudo** o que está fora do OK | 4.3 | Feito no código |
+| Nota do ciclo: chave `cycle`, prazo de 24 h, na troca de fase e uma vez por dia | 4.3, 8 | Feito no código |
+| Na conversão inicial, as horas do `Main sleep` contam pela taxa do sono em todas as necessidades | 5, 6 | Feito no código |
+| O café dá +10 de Energia só se veio **depois** de acordar | 6.2, 6.3 | Feito no código |
+| O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
+| Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
+| **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
 
 ---
 
@@ -106,6 +123,40 @@ Exemplo: um Kin Glutão (×1,25), gripado (×0,6 no apetite) e em TPM (×1,2) te
 
 Na Energia, o `multSono` é negativo: dormir faz a barra subir.
 
+### 2.5 A execução no Kindroid (KinState 0.2.0)
+
+O app tem duas partes, cada uma dona de um arquivo:
+
+| Parte | Onde | Escreve |
+|---|---|---|
+| A tela | `screen/` (gerada de `src/screen/`) | `settings.json`: o Kin escolhido, o tema, o fuso, o "Tell the Kin", a ficha de cada Kin |
+| A execução | `main.js`, `run/program.js`, `src/core/` | `status.json`: as necessidades, o ciclo, o mood, a primeira ativação |
+
+```mermaid
+flowchart TD
+    K[Kindroid] -->|a cada 15 min| S[schedule]
+    K -->|botão da tela| A[action update_status]
+    A -->|op start| B[Pergunta em linhas<br/>linhas ilegíveis repetidas 1 vez]
+    A -->|op track| T[Respostas viram as necessidades]
+    A -->|op read| C
+    S -->|Kin selecionado, acompanhando| C[Motor: passos de 5 min<br/>desde a última execução]
+    T --> C
+    C --> SV[Salva status.json]
+    SV --> N{Alguma faixa mudou?<br/>ou nota perto de vencer}
+    N -- sim --> KT[kin tell --key body/cycle]
+    N -- não --> M
+    KT --> M[kin ask: mood]
+    M --> SV2[Salva status.json<br/>kin end]
+```
+
+- **O motor anda em passos de 5 minutos.** Cada passo sabe se o Kin está dormindo (pela agenda da ficha, no fuso do usuário) e usa a taxa daquele momento. Por isso uma noite inteira no meio de um intervalo longo é contada certo, e a qualidade do sono é calculada na hora de deitar (seção 6.3). Um intervalo maior que 14 dias conta como 14 dias.
+- **A próxima mudança de faixa** ("Starving in about 2 h") sai do mesmo motor, andando 48 h para a frente.
+- **O `status.json` guarda os valores com decimais** (`engine.values`). Sem isso, um Desejo de libido baixa (1,5 por hora, 0,375 a cada 15 min) nunca desceria, porque o arredondamento devolveria o mesmo número.
+- **Só o Kin selecionado** é acompanhado a cada 15 minutos. Os outros ficam parados até serem escolhidos de novo; aí o motor recupera o tempo todo de uma vez, mas sem as notas do período.
+- **Duas execuções ao mesmo tempo:** cada gravação relê o `status.json`. Se outra execução salvou o mesmo Kin no meio, a ação do usuário ganha e a execução agendada desiste.
+- **O que vai no `kin end`** é uma frase fixa ("Status updated."): nunca o mood, o corpo ou as palavras do Kin.
+- **Tempo:** o Kindroid dá 2 minutos por execução. O programa usa no máximo 100 s; uma pergunta espera no máximo 90 s; uma falha rápida do Kindroid é repetida uma vez; em manutenção, não.
+
 ---
 
 ## 3. Faixas e fatos
@@ -154,7 +205,9 @@ A v1 supunha que o app "acorda" quando chega uma mensagem. O Clotheskin, já tes
 
 **Decidido pra weak: tudo a cada 15 minutos, fixo.** Cada execução agendada (`*/15 * * * *`, no relógio do usuário) recalcula as faixas e faz a leitura `kin ask`.
 
-- Se alguma faixa mudou, sai um `kin tell` por tema (`body`, `health`, `cycle`, `away`), só com o que mudou. A nota é renovada antes do prazo vencer, como o Clotheskin faz com a roupa.
+- Se alguma faixa mudou, sai um `kin tell` por tema (`body`, `health`, `cycle`, `away`). A nota é renovada antes do prazo vencer, como o Clotheskin faz com a roupa.
+- **Como está no código (0.2.0):** ainda não se sabe se uma nota nova com a mesma `--key` substitui a anterior (seção 12.1). Por isso cada nota é completa: a do corpo lista **tudo** o que está fora do OK agora, não só o que mudou. Quando tudo volta ao OK depois de uma nota, sai `[body, 9:40 PM] Nothing pressing: every need is fine.`
+- **Prazos:** `body` dura 3 h, `cycle` 24 h; as duas são renovadas 30 min antes de vencer, enquanto ainda houver algo a dizer. A renovação não conta no teto diário. O teto conta só a necessidade que **causou** a nota; uma necessidade no teto ainda aparece na nota que outra causou.
 - Consequência: o Kin fica sabendo de uma mudança **até 15 minutos depois** dela. A UI diz isso ("At the 9:00 PM check") em vez de "with your message".
 - Custo: 96 execuções por dia, cada uma com uma leitura. Isso gasta créditos do usuário mesmo com o app pausado, e a UI precisa deixar claro.
 
@@ -214,6 +267,9 @@ flowchart TD
 - Uma linha ilegível é repetida sozinha, uma vez. Se continuar ilegível, a necessidade começa em 70.
 - Bebidas só descontam da Bexiga se foram tomadas **depois** da última ida ao banheiro.
 - Uma resposta com roleplay antes ou depois das linhas é aceita se as linhas estiverem lá. O parser extrai as linhas pelos rótulos.
+- **No código (0.2.0):** as horas que caem dentro do `Main sleep` contam pela taxa do sono em todas as necessidades (Fome ×0,5, Sede ×0,33, Bexiga ×0,3, Higiene ×0,5, Social parado). As fórmulas das seções 6.1 e 6.2 são o caso sem sono no meio.
+- Se nenhuma linha puder ser lida (roleplay no lugar das linhas), a pergunta inteira vai de novo uma vez, com uma correção na frente. Se ainda assim nada for lido, o Kin continua "novo" e a tela pede para perguntar de novo.
+- Uma linha repetida mais tarde (na execução seguinte) tem as horas recontadas a partir da primeira resposta.
 
 ### 5.4 Template combinado
 
@@ -329,7 +385,11 @@ Limite conhecido: o total de cochilos não diz quando eles aconteceram, e perto 
 | Álcool na noite | ×0,85 |
 | Menstruação | ×0,9 |
 
-Os multiplicadores se acumulam, com piso de 0,6. Pra saber quando o Kin dorme, a referência é o ciclo de sono do Clotheskin (seção 12).
+Os multiplicadores se acumulam, com piso de 0,6. "Café" e "álcool" contam se o último café ou a última bebida alcoólica conhecida foi nas 6 horas antes de deitar. O traço **Sono leve** entra como mais um ×0,85.
+
+**Quando o Kin dorme (0.2.0):** pela agenda da ficha (`sleepFrom`–`sleepTo`, padrão 23:00–07:00, no fuso do usuário). Ler o sono em cena, como o Clotheskin faz, fica para a leitura em cena (seção 12.3).
+
+**Café na conversão inicial (0.2.0):** o +10 de Energia só entra se a bebida com cafeína veio depois do fim do `Main sleep`.
 
 ### 6.4 Bexiga
 
@@ -363,6 +423,8 @@ Os multiplicadores se acumulam, com piso de 0,6. Pra saber quando o Kin dorme, a
 As opções separam o ritmo do dia do suor. `got sweaty` tem prioridade: basta ter suado em algum momento.
 
 **Conversão.** mostly resting ×0,8 · ordinary activity ×1,0 · got sweaty ×1,0 com −20. Exemplo: banho há 26 h, atividade comum → 100 − 8 × 1,5 − 18 × 3 = **34**.
+
+**Adiado (0.2.0):** o fato "suado até o banho". Sem a leitura em cena, o app não sabe quando o banho acontece, e o fato nunca sairia. O −20 já vale.
 
 ### 6.6 Diversão
 
@@ -633,19 +695,19 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 4. O acidente da Bexiga fica desligado? (Hoje: desligado por padrão.)
 5. Qual é a taxa de falha da pílula?
 6. As propostas da seção 0: `Last full meal`, Diversão fora da pergunta inicial, explicação da Energia, bônus do café escalonado, contrato com o Planner.
-7. Formato das perguntas: linhas (como está) ou diretiva + JSON (como o Clotheskin e o Mood)?
+7. Formato das perguntas: linhas (como está) ou diretiva + JSON (como o Clotheskin e o Mood)? **No código (0.2.0):** a primeira ativação em linhas, o mood em JSON. Falta o teste da seção 5.5 com Kins de verdade.
 8. ~~A estratégia de envio por agendamento~~ Decidido: 15 minutos fixos na weak (seção 4.3).
 
 ### 12.3 Lacunas técnicas
 
-1. **Ações em cena.** Proposta: a leitura periódica (`kin ask`) pergunta também o que o Kin fez desde a última leitura (comeu, bebeu, dormiu, tomou banho, foi ao banheiro), lendo o chat recente, do mesmo jeito que o Clotheskin lê a ação atual.
+1. **Ações em cena. A lacuna mais importante agora (0.2.0):** sem ela, as barras só descem e as notas do corpo pioram com o tempo. Proposta: a leitura periódica (`kin ask`) pergunta também o que o Kin fez desde a última leitura (comeu, bebeu, dormiu, tomou banho, foi ao banheiro), lendo o chat recente, do mesmo jeito que o Clotheskin lê a ação atual. Precisa de um template, como os da seção 5.
 2. **Recarga do Social pela conversa.** O app não vê as mensagens chegando, então o "+3 por troca" não pode ser contado direto. Proposta: a leitura periódica pergunta quanto o Kin conversou com o usuário desde a última leitura (none / short / medium / long), e o sistema converte isso em recarga.
 3. **Sono em cena.** Reaproveitar o ciclo de sono do Clotheskin: quando a leitura diz que o Kin está dormindo, ele pergunta a hora de acordar e não pergunta mais nada até lá.
 3. **Fuso horário.** O Clotheskin usa o relógio do usuário (`tz: user`). Reaproveitar.
 4. **Custo em créditos.** As execuções agendadas rodam mesmo com o app parado. O app precisa mostrar esse custo, como o Clotheskin faz embaixo da régua.
 5. **Dois apps lendo o mesmo Kin.** O Clotheskin já lê local, pose e ação. Com o Status Bar lendo também, são duas leituras do mesmo chat. Vale ver se dá pra aproveitar uma na outra.
 6. **Conflitos entre a resposta de inicialização e a ficha** (o Kin diz que dormiu às 14h, mas a agenda diz trabalho).
-7. **Arredondamento e precisão** dos valores guardados.
+7. ~~**Arredondamento e precisão** dos valores guardados.~~ Resolvido: o motor guarda decimais (seção 2.5).
 
 ### 12.4 Suposições de calibração
 

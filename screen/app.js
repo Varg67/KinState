@@ -8,15 +8,19 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
-const APP_VERSION = '0.1.0';
+
+const APP_VERSION = '0.2.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
 
 const ACTION = 'update_status';
+const OPS = ['read', 'start', 'track'];
 
 const CHECK_EVERY_MIN = 15;
-return { APP_NAME, APP_VERSION, SETTINGS_FILE, STATUS_FILE, ACTION, CHECK_EVERY_MIN };
+
+const CHAT_DAYS = 2;
+return { APP_NAME, APP_VERSION, SETTINGS_FILE, STATUS_FILE, ACTION, OPS, CHECK_EVERY_MIN, CHAT_DAYS };
 });
 
 __def("src/core/format.js", function () {
@@ -163,26 +167,45 @@ return { NEEDS, NEED_IDS, needOf, BANDS, clampValue, bandOf, factOf, bandWords, 
 });
 
 __def("src/core/prompts.js", function () {
-const BOOTSTRAP_QUESTION = `Reply with only these lines, no other text.
-Answer about yourself at this moment in the story. Fill in one line per item. Choose one option in each list. Give times in hours ago: 0 means just now, and 0.5 means half an hour ago. Estimates are fine.
+const KIN_ASK_LIMIT = 8000;
 
-Last food eaten: ___ | Hours ago: ___ | Portion: snack / light / normal / heavy
-Last drink: ___ | Hours ago: ___ | Amount consumed: sip / glass / bottle / large | Type: regular / caffeinated / alcoholic
-Main sleep: ___ h | Main sleep ended: ___ h ago / still sleeping | Sleep quality: poor / okay / great | Naps since: ___ h total
-Last bathroom: ___ hours ago
-Last shower: ___ hours ago | Since then: mostly resting / ordinary activity / got sweaty
-Last social interaction with someone other than the user: ___ hours ago | Time spent: short / medium / long
-Current sexual desire: none / low / moderate / high
 
-Food and drink: include snacks and small drinks. If you're eating or drinking now, count only what you've consumed so far.
-Portion: snack = a few bites or a piece of fruit, light = a small meal, normal = a regular meal for you, heavy = a large meal or full seconds.
-Amount consumed: sip = a few sips, glass = about a glass or small cup, bottle = about 500 ml, large = about 1 liter or more. Pick the closest amount.
-Type: regular = water, juice, milk, or decaf. Caffeinated includes coffee, caffeinated tea, cola, and energy drinks. Alcoholic includes beer, wine, and spirits.
-Main sleep = your most recent main sleep, even if it was during the day. If you are still in it, give the hours slept so far.
-Sleep quality: poor = restless or often interrupted, okay = usual for you, great = especially restful.
-Shower: choose got sweaty if you got sweaty at any point since your last shower.
-Social: give hours since the interaction ended, or 0 if it is ongoing. Count time spent so far. Short = under 30 min, medium = 30 min to under 2 h, long = 2 h or more.
-Sexual desire: none = absent, low = faint and in the background, moderate = clearly noticeable and easy to set aside, high = strong and keeps drawing your attention.`;
+const HEAD = 'Reply with only these lines, no other text.';
+const HOW = 'Answer about yourself at this moment in the story. Fill in one line per item. Choose one option in each list. Give times in hours ago: 0 means just now, and 0.5 means half an hour ago. Estimates are fine.';
+const AGAIN = 'Some lines of your earlier answer could not be read, so only these lines are asked again.';
+
+const LINES = [
+  { need: 'hunger', text: 'Last food eaten: ___ | Hours ago: ___ | Portion: snack / light / normal / heavy' },
+  { need: 'thirst', text: 'Last drink: ___ | Hours ago: ___ | Amount consumed: sip / glass / bottle / large | Type: regular / caffeinated / alcoholic' },
+  { need: 'energy', text: 'Main sleep: ___ h | Main sleep ended: ___ h ago / still sleeping | Sleep quality: poor / okay / great | Naps since: ___ h total' },
+  { need: 'bladder', text: 'Last bathroom: ___ hours ago' },
+  { need: 'hygiene', text: 'Last shower: ___ hours ago | Since then: mostly resting / ordinary activity / got sweaty' },
+  { need: 'social', text: 'Last social interaction with someone other than the user: ___ hours ago | Time spent: short / medium / long' },
+  { need: 'desire', text: 'Current sexual desire: none / low / moderate / high' },
+];
+
+const NOTES = [
+  { needs: ['hunger', 'thirst'], text: 'Food and drink: include snacks and small drinks. If you\'re eating or drinking now, count only what you\'ve consumed so far.' },
+  { needs: ['hunger'], text: 'Portion: snack = a few bites or a piece of fruit, light = a small meal, normal = a regular meal for you, heavy = a large meal or full seconds.' },
+  { needs: ['thirst'], text: 'Amount consumed: sip = a few sips, glass = about a glass or small cup, bottle = about 500 ml, large = about 1 liter or more. Pick the closest amount.' },
+  { needs: ['thirst'], text: 'Type: regular = water, juice, milk, or decaf. Caffeinated includes coffee, caffeinated tea, cola, and energy drinks. Alcoholic includes beer, wine, and spirits.' },
+  { needs: ['energy'], text: 'Main sleep = your most recent main sleep, even if it was during the day. If you are still in it, give the hours slept so far.' },
+  { needs: ['energy'], text: 'Sleep quality: poor = restless or often interrupted, okay = usual for you, great = especially restful.' },
+  { needs: ['hygiene'], text: 'Shower: choose got sweaty if you got sweaty at any point since your last shower.' },
+  { needs: ['social'], text: 'Social: give hours since the interaction ended, or 0 if it is ongoing. Count time spent so far. Short = under 30 min, medium = 30 min to under 2 h, long = 2 h or more.' },
+  { needs: ['desire'], text: 'Sexual desire: none = absent, low = faint and in the background, moderate = clearly noticeable and easy to set aside, high = strong and keeps drawing your attention.' },
+];
+
+const ASKED_NEEDS = LINES.map((l) => l.need);
+
+function buildBootstrapQuestion({ needs = ASKED_NEEDS, again = false } = {}) {
+  const lines = LINES.filter((l) => needs.includes(l.need)).map((l) => l.text);
+  const notes = NOTES.filter((n) => n.needs.some((id) => needs.includes(id))).map((n) => n.text);
+  return [again ? `${HEAD}\n${AGAIN}\n${HOW}` : `${HEAD}\n${HOW}`, lines.join('\n'), notes.join('\n')].filter(Boolean).join('\n\n');
+}
+
+const BOOTSTRAP_QUESTION = buildBootstrapQuestion();
+
 
 const MOOD_QUESTION = `[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
 English only: every key and value in English, whatever language the chat is in.
@@ -196,7 +219,26 @@ Format: minified JSON only, on one line; no code fence or comment.
 The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
-return { BOOTSTRAP_QUESTION, MOOD_QUESTION };
+
+function buildMoodQuestion(name) {
+  const who = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'the character';
+  return MOOD_QUESTION.replace(/\{\{name\}\}/g, () => who);
+}
+
+
+const LINES_CORRECTION = '[DIRECTIVE — OUT OF CHARACTER] Your previous reply could not be used: it was roleplay or narration, not the lines asked for. Do not continue the roleplay. Reply with the lines below only, filled in.';
+const JSON_CORRECTION = '[DIRECTIVE — OUT OF CHARACTER] Your previous reply to this directive could not be used: it was roleplay, narration or not the JSON asked for. Do not continue the roleplay. Answer the directive below with the JSON line only.';
+
+function buildCorrection(question) {
+  return `${question.startsWith(HEAD) ? LINES_CORRECTION : JSON_CORRECTION}\n${question}`;
+}
+
+function promptKind(prompt) {
+  if (prompt.includes(AGAIN)) return 'again';
+  if (prompt.includes(HEAD)) return 'bootstrap';
+  return 'mood';
+}
+return { KIN_ASK_LIMIT, ASKED_NEEDS, buildBootstrapQuestion, BOOTSTRAP_QUESTION, MOOD_QUESTION, buildMoodQuestion, buildCorrection, promptKind };
 });
 
 __def("src/core/state.js", function () {
@@ -283,6 +325,8 @@ function normalizeSettings(raw) {
 const profileOf = (settings, kinId) => (kinId && settings.profiles[kinId]) || normalizeProfile(null);
 
 
+const refill = (r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), where: oneLine(r.where, 40), delta: int(r.delta, -100, 100, 0) });
+
 function normalizeNeed(raw) {
   const n = isObj(raw) ? raw : {};
   const textAt = (x) => (isObj(x) && oneLine(x.text, 80) ? { text: oneLine(x.text, 80), at: isoOrNull(x.at) } : null);
@@ -291,7 +335,7 @@ function normalizeNeed(raw) {
     rate: Number.isFinite(Number(n.rate)) && n.rate !== null && n.rate !== '' ? Math.max(0, Number(n.rate)) : null,
     factors: list(n.factors).filter(isObj).map((f) => ({ label: oneLine(f.label, 60), value: oneLine(f.value, 20) })).filter((f) => f.label).slice(0, 8),
     next: textAt(n.next),
-    recent: list(n.recent).filter(isObj).map((r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), where: oneLine(r.where, 40), delta: int(r.delta, -100, 100, 0) })).filter((r) => r.what).slice(0, 5),
+    recent: list(n.recent).filter(isObj).map(refill).filter((r) => r.what).slice(0, 5),
     told: textAt(n.told),
     updatesToday: int(n.updatesToday, 0, 999, 0),
     updatesMax: n.updatesMax == null ? null : int(n.updatesMax, 0, 999, 0),
@@ -321,6 +365,31 @@ function normalizeAway(raw) {
   return { from: isoOrNull(raw.from), to: isoOrNull(raw.to), toldAt: isoOrNull(raw.toldAt), items, alsoSent: list(raw.alsoSent).map((x) => oneLine(x, 60)).filter(Boolean).slice(0, 6) };
 }
 
+const FACT_SCHEMA = {
+  hunger: { food: 'text', hoursAgo: 'hours', portion: ['snack', 'light', 'normal', 'heavy'] },
+  thirst: { drink: 'text', hoursAgo: 'hours', amount: ['sip', 'glass', 'bottle', 'large'], type: ['regular', 'caffeinated', 'alcoholic'] },
+  energy: { slept: 'hours', endedAgo: 'hours', still: 'bool', quality: ['poor', 'okay', 'great'], naps: 'hours' },
+  bladder: { hoursAgo: 'hours' },
+  hygiene: { hoursAgo: 'hours', since: ['resting', 'ordinary', 'sweaty'] },
+  social: { hoursAgo: 'hours', spent: ['short', 'medium', 'long'] },
+  desire: { level: ['none', 'low', 'moderate', 'high'] },
+};
+
+function normalizeFacts(need, raw) {
+  const schema = FACT_SCHEMA[need];
+  if (!schema || !isObj(raw)) return null;
+  const out = {};
+  for (const [key, kind] of Object.entries(schema)) {
+    const v = raw[key];
+    if (kind === 'text') out[key] = oneLine(v, 40);
+    else if (kind === 'bool') out[key] = v === true;
+    else if (kind === 'hours') { if (!(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 336)) return null; out[key] = v; }
+    else if (kind.indexOf(v) >= 0) out[key] = v;
+    else return null;
+  }
+  return out;
+}
+
 function normalizeBootstrap(raw) {
   if (!isObj(raw)) return null;
   const answers = list(raw.answers).filter(isObj).filter((a) => NEED_IDS.indexOf(a.need) >= 0).map((a) => ({
@@ -330,7 +399,42 @@ function normalizeBootstrap(raw) {
     retrying: a.retrying === true,
     asked: a.asked !== false,
   }));
-  return answers.length ? { answers } : null;
+  if (!answers.length) return null;
+  const facts = {};
+  if (isObj(raw.facts)) for (const need of Object.keys(FACT_SCHEMA)) { const f = normalizeFacts(need, raw.facts[need]); if (f) facts[need] = f; }
+  const body = isObj(raw.body) ? raw.body : {};
+  return {
+    at: isoOrNull(raw.at),
+    answers,
+    facts,
+    recent: list(raw.recent).filter((r) => isObj(r) && NEED_IDS.indexOf(r.need) >= 0).map((r) => ({ need: r.need, ...refill(r) })).filter((r) => r.what).slice(0, 16),
+    body: { caffeineAt: isoOrNull(body.caffeineAt), alcoholAt: isoOrNull(body.alcoholAt) },
+  };
+}
+
+const exact = (v) => Math.round(clampValue(v) * 10000) / 10000;
+
+function normalizeEngine(raw) {
+  if (!isObj(raw)) return null;
+  const values = {};
+  if (isObj(raw.values)) for (const id of NEED_IDS) if (Number.isFinite(Number(raw.values[id])) && raw.values[id] !== null && raw.values[id] !== '') values[id] = exact(raw.values[id]);
+  const q = Number(raw.sleepQuality);
+  const note = (x, key) => (isObj(x) && oneLine(x[key], 400) && isoOrNull(x.at) ? { [key]: oneLine(x[key], 400), at: isoOrNull(x.at) } : null);
+  return {
+    at: isoOrNull(raw.at),
+    values,
+    asleep: raw.asleep === true,
+    sleepQuality: raw.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
+    sleepSince: isoOrNull(raw.sleepSince),
+    sleepStartEnergy: raw.sleepStartEnergy == null || !Number.isFinite(Number(raw.sleepStartEnergy)) ? null : exact(raw.sleepStartEnergy),
+    bladderZeroSince: isoOrNull(raw.bladderZeroSince),
+    caffeineAt: isoOrNull(raw.caffeineAt),
+    alcoholAt: isoOrNull(raw.alcoholAt),
+    day: day(raw.day),
+    bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
+    bladderToldAt: isoOrNull(raw.bladderToldAt),
+    cycleNote: isObj(raw.cycleNote) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.cycleNote.phase) && isoOrNull(raw.cycleNote.at) ? { phase: raw.cycleNote.phase, at: isoOrNull(raw.cycleNote.at) } : null,
+  };
 }
 
 function normalizeEntry(raw) {
@@ -353,6 +457,8 @@ function normalizeEntry(raw) {
     tellsToday: int(e.tellsToday, 0, 999, 0),
     bootstrap: normalizeBootstrap(e.bootstrap),
     error: oneLine(e.error, 300) || null,
+    engine: normalizeEngine(e.engine),
+    rev: int(e.rev, 0, 1e9, 0),
   };
 }
 
@@ -363,7 +469,7 @@ function normalizeStatus(raw) {
   if (isObj(o.kins)) for (const [id, e] of Object.entries(o.kins)) if (id) kins[id] = normalizeEntry(e);
   return { v: 1, runVersion: typeof o.runVersion === 'string' ? o.runVersion : null, kins };
 }
-return { THEMES, CHOICES, TRAITS, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, normalizeEntry, normalizeStatus };
+return { THEMES, CHOICES, TRAITS, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeEntry, normalizeStatus };
 });
 
 __def("src/screen/announcer.js", function () {
@@ -1277,7 +1383,7 @@ const { h } = __req("src/screen/dom.js");
 const { THEMES } = __req("src/core/state.js");
 const { APP_VERSION } = __req("src/core/constants.js");
 
-const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: eight needs, health and the cycle, from what happened in the chat and from the Kin’s own life while you are away. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, the last mood, and the day off screen. The chat is never kept.';
+const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: eight needs and the cycle, with sleep on the schedule of the Kin’s profile. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Not yet in this version: what the Kin eats, drinks or does in the chat, health, and the Kin’s day while you are away. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, and the last mood. The chat is never kept.';
 
 function themePicker(v) {
   const pickTheme = (ev) => { v.ui.applyTheme(ev.target.value); v.store.saveSettings({ theme: ev.target.value }); };
@@ -1426,4 +1532,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.1.0
+// end of KinState screen 0.2.0
