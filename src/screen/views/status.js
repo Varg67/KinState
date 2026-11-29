@@ -1,0 +1,127 @@
+// The main view: the Kin, the day off screen (if any), the eight needs, health and cycle, the Kin's mood (a mirror),
+// Update status, and what the Kin is told. Before the first activation is done, the first activation instead.
+import { h } from '../dom.js';
+import { icon, spinner } from '../icons.js';
+import { NEEDS, bandOf, factOf, moodLine, CONDITIONS, STAGES, CYCLE_PHASES } from '../../core/needs.js';
+import { formatClock, formatRelative } from '../../core/format.js';
+import { CHECK_EVERY_MIN } from '../../core/constants.js';
+import { avatar, squares, fact, possessive, renderProblem } from './common.js';
+import { renderKinList } from './kinList.js';
+import { renderFirstActivation } from './bootstrap.js';
+
+/** `v` is the view: { S, store, ui, now, tz }. */
+export function renderStatus(v, kin) {
+  const entry = v.store.entryOf(kin.id);
+  if (entry.phase !== 'tracking') return renderFirstActivation(v, kin, entry);
+  const busy = v.S.busy[kin.id];
+  return [
+    h('section', { class: 'card', 'aria-label': `${kin.name}: body status` },
+      renderTop(v, kin, entry),
+      v.S.picking ? h('div', { class: 'card-body' }, renderKinList(v, null)) : null,
+      h('div', { class: 'card-body' },
+        entry.away ? awayBanner(v, kin, entry) : null,
+        renderNeeds(v, entry),
+        renderCondition(entry),
+        renderMood(v, kin, entry),
+        renderUpdate(v, entry, busy),
+        renderProblem(v, kin, entry, busy),
+        renderTelling(v, kin, entry))),
+    h('button', { type: 'button', class: 'link-card', 'data-key': 'open-profile', onClick: () => v.ui.go({ name: 'profile' }, 'back') },
+      h('span', {}, `${possessive(kin.name)} profile`), h('span', { class: 'chev' }, icon('chevron', { size: 18 }))),
+  ];
+}
+
+/** The Kin's name, when it came back to the chat, and the button that opens the Kin list when others are attached. */
+export function renderTop(v, kin, entry, sub) {
+  const others = v.store.known().length - 1;
+  const toggle = () => { v.S.picking = !v.S.picking; v.ui.renderAndFocus(v.S.picking ? `pick-${kin.id}` : 'switch'); };
+  const line = sub !== undefined ? sub
+    : entry.inChatSince ? `In the chat since ${formatClock(entry.inChatSince, { timeZone: v.tz, now: v.now })}`
+      : entry.lastReadAt ? `Read ${formatRelative(entry.lastReadAt, v.now)}` : '';
+  return h('div', { class: 'card-top' },
+    h('div', { class: 'who-row' }, avatar(48), h('span', { class: 'who' }, h('span', { class: 'name' }, kin.name),
+      line ? h('span', { class: 'muted small' }, line) : null)),
+    others > 0 ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': v.S.picking ? 'Close the Kin list' : 'Switch Kin', 'aria-expanded': String(v.S.picking), 'data-key': 'switch', onClick: toggle },
+      icon(v.S.picking ? 'close' : 'users', { size: 20 })) : null);
+}
+
+function awayBanner(v, kin, entry) {
+  const n = entry.away ? entry.away.items.length : 0;
+  return h('button', { type: 'button', class: 'away-banner', 'data-key': 'open-away', onClick: () => v.ui.go({ name: 'away' }, 'back') },
+    icon('moon', { size: 22 }),
+    h('span', { class: 'away-banner-text' }, `While you were away, ${n} thing${n === 1 ? '' : 's'} happened in ${possessive(kin.name)} day. `, h('strong', {}, 'See the list')),
+    h('span', { class: 'chev' }, icon('chevron', { size: 18 })));
+}
+
+/** The eight needs (those the run tracks for this Kin: Desire is off with no libido). Each row opens its detail. */
+function renderNeeds(v, entry) {
+  const rows = NEEDS.filter((n) => entry.needs[n.id]).map((n) => {
+    const value = entry.needs[n.id].value;
+    const band = bandOf(value);
+    const text = factOf(n.id, value);
+    return h('button', { type: 'button', class: `need b-${band}`, 'data-key': `need-${n.id}`, 'data-testid': `need-${n.id}`, 'aria-label': `${n.label}: ${text}, ${value} of 100. Details`, onClick: () => v.ui.go({ name: 'need', need: n.id }, 'back') },
+      h('span', { class: 'row-icon' }, icon(n.icon, { size: 22 })),
+      h('span', { class: 'need-main' },
+        h('span', { class: 'need-top' }, h('span', { class: 'need-name' }, n.label),
+          h('span', { class: 'pill' }, band === 'strong' ? icon('alert', { size: 14 }) : null, text)),
+        h('span', { class: 'bar-row' }, squares(value), h('span', { class: 'num' }, String(value)))),
+      h('span', { class: 'chev' }, icon('chevron', { size: 18 })));
+  });
+  return [h('h2', { class: 'section-title' }, 'Body'), h('div', { class: 'needs' }, ...rows)];
+}
+
+function renderCondition(entry) {
+  const rows = [];
+  if (entry.health) {
+    const x = entry.health;
+    rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}, day ${x.day} of ${x.days}. ${STAGES[x.stage]}.` }));
+  }
+  if (entry.cycle) {
+    const c = entry.cycle;
+    const phase = CYCLE_PHASES[c.phase];
+    rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: phase ? `${phase}, day ${c.day} of ${c.length}.` : `Day ${c.day} of ${c.length}.` }));
+  }
+  return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
+}
+
+/** The mood the Kin reported: shown to the person, never told back to the Kin (spec, section 10). */
+function renderMood(v, kin, entry) {
+  const m = entry.mood;
+  if (!m) return null;
+  return [
+    h('h2', { class: 'section-title' }, `Mood · ${possessive(kin.name)} own`),
+    fact({
+      iconName: 'mood', top: true, testid: 'mood',
+      label: m.at ? `Read ${formatRelative(m.at, v.now)}` : 'Read from the Kin',
+      value: moodLine(m),
+      extra: [
+        squares(m.intensity * 10, { label: `Intensity ${m.intensity} of 10`, halves: false, cls: 'mood-squares' }),
+        m.cause ? h('span', { class: 'quote' }, `“${m.cause.charAt(0).toUpperCase()}${m.cause.slice(1)}”`) : null,
+      ],
+    }),
+    h('p', { class: 'note' }, `Shown only to you. KinState never tells ${kin.name} how they feel.`),
+  ];
+}
+
+/** Update status (busy while a run goes on), when the last reading was, and when the next check is. */
+function renderUpdate(v, entry, busy) {
+  const t = (iso) => formatClock(iso, { timeZone: v.tz, now: v.now });
+  return [
+    h('button', { type: 'button', class: 'btn primary block block-gap', 'data-key': 'update', 'aria-busy': String(Boolean(busy)), onClick: () => v.store.update('read') },
+      busy ? [spinner(), 'Reading…'] : [icon('refresh', { size: 18 }), 'Update status']),
+    h('p', { class: 'meta', 'data-testid': 'last-read' }, 'Last read: ',
+      entry.lastReadAt ? [h('time', { datetime: entry.lastReadAt }, t(entry.lastReadAt)), ' · ', h('span', { class: 'rel', 'data-iso': entry.lastReadAt }, formatRelative(entry.lastReadAt, v.now))] : 'never',
+      entry.nextCheckAt ? [' · next check ', h('time', { datetime: entry.nextCheckAt }, t(entry.nextCheckAt))] : null),
+  ];
+}
+
+/** What the Kin is told: only facts it cannot know by itself, when they change. Never its mood. */
+function renderTelling(v, kin, entry) {
+  const on = v.S.settings.tellBody;
+  return h('div', { class: 'box', role: 'group', 'aria-labelledby': 'telling-title' },
+    h('div', { class: 'box-head' }, h('span', { id: 'telling-title' }, `Telling ${kin.name}`), h('span', { class: `state${on ? ' on' : ''}` }, on ? 'On' : 'Off')),
+    h('label', { class: 'check' },
+      h('input', { type: 'checkbox', 'data-key': 'tell-body', checked: on || undefined, onChange: (ev) => v.store.saveSettings({ tellBody: ev.target.checked }) }),
+      h('span', {}, `Tell ${kin.name} when the body changes`)),
+    h('p', { class: 'help' }, `Only facts ${kin.name} can’t know by themself, and only when they change: a new level, a cold, the cycle, the day while you were away. Never the mood. KinState checks every ${CHECK_EVERY_MIN} minutes.${on ? ` Today: ${entry.tellsToday} update${entry.tellsToday === 1 ? '' : 's'}.` : ''}`));
+}

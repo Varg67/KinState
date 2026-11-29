@@ -1,0 +1,17 @@
+{
+  "name": "kinstate",
+  "version": "0.1.0",
+  "description": "Kindroid app: a Kin's body over real time (hunger, thirst, energy and five more needs, health and cycle), its life while you are away, and its own mood, shown as a mirror.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node scripts/build-screen.mjs",
+    "build:check": "node scripts/build-screen.mjs --check",
+    "test": "node --test \"tests/*.test.js\"",
+    "check": "npm test && npm run build:check"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

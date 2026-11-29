@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KinState · dev harness</title>
+  <link rel="icon" href="/screen/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/dev/harness.css">
+</head>
+<body>
+  <header>
+    <h1>KinState <span>dev harness</span></h1>
+    <p>A stand-in for Kindroid: the real screen in a 390-point frame. The run is not written yet, so the files come from ready-made scenes, and the action (Update status, Ask, Start tracking) is played here. Files live in this browser.</p>
+  </header>
+  <main>
+    <section class="device" aria-label="The screen, as in Kindroid">
+      <iframe id="frame" title="KinState screen" src="/screen/index.html"></iframe>
+    </section>
+    <section class="controls" aria-label="Kindroid stand-in">
+      <fieldset>
+        <legend>Scene</legend>
+        <label for="scene">What the run would have written</label>
+        <select id="scene"></select>
+        <button type="button" id="load">Load this scene</button>
+      </fieldset>
+      <fieldset>
+        <legend>Kindroid</legend>
+        <label for="kindroid">The action</label>
+        <select id="kindroid">
+          <option value="up">answers</option>
+          <option value="fail">fails (the run reports a problem)</option>
+          <option value="down">does not answer</option>
+        </select>
+        <button type="button" id="reload" class="quiet">Reload the screen</button>
+      </fieldset>
+      <fieldset class="log">
+        <legend>Messages</legend>
+        <ol id="log" aria-live="off"></ol>
+      </fieldset>
+    </section>
+  </main>
+  <script type="module" src="/dev/harness.js"></script>
+</body>
+</html>
