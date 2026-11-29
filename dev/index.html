@@ -10,7 +10,7 @@
 <body>
   <header>
     <h1>KinState <span>dev harness</span></h1>
-    <p>A stand-in for Kindroid: the real screen in a 390-point frame. The run is not written yet, so the files come from ready-made scenes, and the action (Update status, Ask, Start tracking) is played here. Files live in this browser.</p>
+    <p>A stand-in for Kindroid: the real screen in a 390-point frame, and the real run (<code>run/program.js</code>, the same code Kindroid runs) with a stand-in Kin whose answers you can edit. Files live in this browser.</p>
   </header>
   <main>
     <section class="device" aria-label="The screen, as in Kindroid">
@@ -19,22 +19,39 @@
     <section class="controls" aria-label="Kindroid stand-in">
       <fieldset>
         <legend>Scene</legend>
-        <label for="scene">What the run would have written</label>
+        <label for="scene">Where to start</label>
         <select id="scene"></select>
         <button type="button" id="load">Load this scene</button>
       </fieldset>
       <fieldset>
-        <legend>Kindroid</legend>
-        <label for="kindroid">The action</label>
+        <legend>Time</legend>
+        <p class="hint">Kindroid starts the run every 15 minutes. "Let time pass" moves the saved times back, as if that much time had gone by, then runs one start.</p>
+        <div class="row">
+          <button type="button" id="tick">Run the 15-minute start now</button>
+          <button type="button" class="quiet" data-pass="1">Let 1 h pass</button>
+          <button type="button" class="quiet" data-pass="4">4 h</button>
+          <button type="button" class="quiet" data-pass="9">9 h</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>The stand-in Kin</legend>
+        <label for="kindroid">Kindroid</label>
         <select id="kindroid">
           <option value="up">answers</option>
-          <option value="fail">fails (the run reports a problem)</option>
-          <option value="down">does not answer</option>
+          <option value="busy">fails (service busy)</option>
+          <option value="maintenance">is under maintenance</option>
+          <option value="silent">does not answer the screen at all</option>
         </select>
+        <label for="a-bootstrap">Answer to the first question</label>
+        <textarea id="a-bootstrap" rows="8" spellcheck="false"></textarea>
+        <label for="a-again">Answer to the lines asked again</label>
+        <textarea id="a-again" rows="2" spellcheck="false"></textarea>
+        <label for="a-mood">Answer to the mood question</label>
+        <textarea id="a-mood" rows="2" spellcheck="false"></textarea>
         <button type="button" id="reload" class="quiet">Reload the screen</button>
       </fieldset>
       <fieldset class="log">
-        <legend>Messages</legend>
+        <legend>What the run did</legend>
         <ol id="log" aria-live="off"></ol>
       </fieldset>
     </section>

@@ -1,0 +1,55 @@
+{
+  "kin": 1,
+  "name": "KinState",
+  "purpose": "Follows your Kin’s body in real time: hunger, thirst, energy and five more needs, and the cycle. Tells your Kin, as plain facts, when a need changes, and shows you the Kin’s own mood, read from the chat and never told back.",
+  "triggers": [
+    {
+      "on": "schedule",
+      "cron": "*/15 * * * *",
+      "tz": "user"
+    }
+  ],
+  "run": {
+    "entry": "node main.js",
+    "timeout": "2m"
+  },
+  "screens": [
+    {
+      "slot": "panel",
+      "entry": "screen/index.html",
+      "title": "KinState"
+    }
+  ],
+  "actions": [
+    {
+      "name": "update_status",
+      "description": "Works out the selected Kin’s needs and reads its mood now (read), asks it the first-activation question (start), or starts following it with the answers (track).",
+      "input": {
+        "type": "object",
+        "properties": {
+          "kin": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "read",
+              "start",
+              "track"
+            ]
+          }
+        },
+        "required": [
+          "kin"
+        ]
+      },
+      "by": [
+        "user"
+      ]
+    }
+  ],
+  "grants": [
+    "kin:read",
+    "chat:read:2"
+  ]
+}

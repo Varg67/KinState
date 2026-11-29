@@ -36,9 +36,38 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {{ mood: string, intensity: number, about: string, cause: string, at: string|null }|null} mood
  * @property {{ from: string|null, to: string|null, toldAt: string|null, items: AwayItem[], alsoSent: string[] }|null} away
  * @property {number} tellsToday notes told to the Kin today (kin tell)
- * @property {{ answers: { need: string, answer: string, start: number|null, retrying: boolean, asked: boolean }[] }|null} bootstrap
+ * @property {Bootstrap|null} bootstrap
  * @property {string|null} error the last run's problem, in plain words
+ * @property {Engine|null} engine what the run keeps to go on from where it stopped (the screen does not use it)
+ * @property {number} rev how many times the run saved this entry: a run that finds another run's save gives way
  * @typedef {{ v: 1, runVersion: string|null, kins: Object<string, Entry> }} Status
+ */
+/**
+ * The first activation while it is read.
+ * @typedef {object} Bootstrap
+ * @property {string|null} at when the first question was answered: every "hours ago" counts from it
+ * @property {{ need: string, answer: string, start: number|null, retrying: boolean, asked: boolean }[]} answers what the screen shows
+ * @property {Object<string, object>} facts what was read from each line (FACT_SCHEMA)
+ * @property {(Refill & { need: string })[]} recent the refills the answers tell of, for the need detail
+ * @property {{ caffeineAt: string|null, alcoholAt: string|null }} body
+ */
+/**
+ * The engine's own record (spec, section 2: the last value and when, worked out again at every run). Values keep
+ * their decimals here; `needs[id].value` is the whole number the screen shows.
+ * @typedef {object} Engine
+ * @property {string|null} at when the values were worked out
+ * @property {Object<string, number>} values
+ * @property {boolean} asleep
+ * @property {number|null} sleepQuality of the night in progress, worked out at bedtime
+ * @property {string|null} sleepSince
+ * @property {number|null} sleepStartEnergy
+ * @property {string|null} bladderZeroSince
+ * @property {string|null} caffeineAt the last caffeinated drink known (it makes the night worse for 6 hours)
+ * @property {string|null} alcoholAt
+ * @property {string|null} day the person's calendar day of the daily counts ("2026-11-28")
+ * @property {{ text: string, at: string }|null} bodyNote the last body note told to the Kin
+ * @property {string|null} bladderToldAt the last note that spoke of the bladder
+ * @property {{ phase: string, at: string }|null} cycleNote the last cycle note told to the Kin
  */
 
 export const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
@@ -143,6 +172,9 @@ export const profileOf = (settings, kinId) => (kinId && settings.profiles[kinId]
 
 // ------------------------------------------------------------ status.json
 
+/** @returns {Refill} */
+const refill = (r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), where: oneLine(r.where, 40), delta: int(r.delta, -100, 100, 0) });
+
 /** @returns {NeedState} */
 function normalizeNeed(raw) {
   const n = isObj(raw) ? raw : {};
@@ -152,7 +184,7 @@ function normalizeNeed(raw) {
     rate: Number.isFinite(Number(n.rate)) && n.rate !== null && n.rate !== '' ? Math.max(0, Number(n.rate)) : null,
     factors: list(n.factors).filter(isObj).map((f) => ({ label: oneLine(f.label, 60), value: oneLine(f.value, 20) })).filter((f) => f.label).slice(0, 8),
     next: textAt(n.next),
-    recent: list(n.recent).filter(isObj).map((r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), where: oneLine(r.where, 40), delta: int(r.delta, -100, 100, 0) })).filter((r) => r.what).slice(0, 5),
+    recent: list(n.recent).filter(isObj).map(refill).filter((r) => r.what).slice(0, 5),
     told: textAt(n.told),
     updatesToday: int(n.updatesToday, 0, 999, 0),
     updatesMax: n.updatesMax == null ? null : int(n.updatesMax, 0, 999, 0),
@@ -182,6 +214,33 @@ function normalizeAway(raw) {
   return { from: isoOrNull(raw.from), to: isoOrNull(raw.to), toldAt: isoOrNull(raw.toldAt), items, alsoSent: list(raw.alsoSent).map((x) => oneLine(x, 60)).filter(Boolean).slice(0, 6) };
 }
 
+/** What each line of the first activation may hold: 'text', 'hours' (0 to 336), 'bool', or a list of options. */
+export const FACT_SCHEMA = {
+  hunger: { food: 'text', hoursAgo: 'hours', portion: ['snack', 'light', 'normal', 'heavy'] },
+  thirst: { drink: 'text', hoursAgo: 'hours', amount: ['sip', 'glass', 'bottle', 'large'], type: ['regular', 'caffeinated', 'alcoholic'] },
+  energy: { slept: 'hours', endedAgo: 'hours', still: 'bool', quality: ['poor', 'okay', 'great'], naps: 'hours' },
+  bladder: { hoursAgo: 'hours' },
+  hygiene: { hoursAgo: 'hours', since: ['resting', 'ordinary', 'sweaty'] },
+  social: { hoursAgo: 'hours', spent: ['short', 'medium', 'long'] },
+  desire: { level: ['none', 'low', 'moderate', 'high'] },
+};
+
+/** One line's facts, or null when anything in it is missing or out of place. */
+function normalizeFacts(need, raw) {
+  const schema = FACT_SCHEMA[need];
+  if (!schema || !isObj(raw)) return null;
+  const out = {};
+  for (const [key, kind] of Object.entries(schema)) {
+    const v = raw[key];
+    if (kind === 'text') out[key] = oneLine(v, 40);
+    else if (kind === 'bool') out[key] = v === true;
+    else if (kind === 'hours') { if (!(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 336)) return null; out[key] = v; }
+    else if (kind.indexOf(v) >= 0) out[key] = v;
+    else return null;
+  }
+  return out;
+}
+
 function normalizeBootstrap(raw) {
   if (!isObj(raw)) return null;
   const answers = list(raw.answers).filter(isObj).filter((a) => NEED_IDS.indexOf(a.need) >= 0).map((a) => ({
@@ -191,7 +250,45 @@ function normalizeBootstrap(raw) {
     retrying: a.retrying === true,
     asked: a.asked !== false,
   }));
-  return answers.length ? { answers } : null;
+  if (!answers.length) return null;
+  /** @type {Object<string, object>} */
+  const facts = {};
+  if (isObj(raw.facts)) for (const need of Object.keys(FACT_SCHEMA)) { const f = normalizeFacts(need, raw.facts[need]); if (f) facts[need] = f; }
+  const body = isObj(raw.body) ? raw.body : {};
+  return {
+    at: isoOrNull(raw.at),
+    answers,
+    facts,
+    recent: list(raw.recent).filter((r) => isObj(r) && NEED_IDS.indexOf(r.need) >= 0).map((r) => ({ need: r.need, ...refill(r) })).filter((r) => r.what).slice(0, 16),
+    body: { caffeineAt: isoOrNull(body.caffeineAt), alcoholAt: isoOrNull(body.alcoholAt) },
+  };
+}
+
+const exact = (v) => Math.round(clampValue(v) * 10000) / 10000;
+
+/** @returns {Engine|null} */
+function normalizeEngine(raw) {
+  if (!isObj(raw)) return null;
+  /** @type {Object<string, number>} */
+  const values = {};
+  if (isObj(raw.values)) for (const id of NEED_IDS) if (Number.isFinite(Number(raw.values[id])) && raw.values[id] !== null && raw.values[id] !== '') values[id] = exact(raw.values[id]);
+  const q = Number(raw.sleepQuality);
+  const note = (x, key) => (isObj(x) && oneLine(x[key], 400) && isoOrNull(x.at) ? { [key]: oneLine(x[key], 400), at: isoOrNull(x.at) } : null);
+  return {
+    at: isoOrNull(raw.at),
+    values,
+    asleep: raw.asleep === true,
+    sleepQuality: raw.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
+    sleepSince: isoOrNull(raw.sleepSince),
+    sleepStartEnergy: raw.sleepStartEnergy == null || !Number.isFinite(Number(raw.sleepStartEnergy)) ? null : exact(raw.sleepStartEnergy),
+    bladderZeroSince: isoOrNull(raw.bladderZeroSince),
+    caffeineAt: isoOrNull(raw.caffeineAt),
+    alcoholAt: isoOrNull(raw.alcoholAt),
+    day: day(raw.day),
+    bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
+    bladderToldAt: isoOrNull(raw.bladderToldAt),
+    cycleNote: isObj(raw.cycleNote) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.cycleNote.phase) && isoOrNull(raw.cycleNote.at) ? { phase: raw.cycleNote.phase, at: isoOrNull(raw.cycleNote.at) } : null,
+  };
 }
 
 /** @returns {Entry} */
@@ -216,6 +313,8 @@ export function normalizeEntry(raw) {
     tellsToday: int(e.tellsToday, 0, 999, 0),
     bootstrap: normalizeBootstrap(e.bootstrap),
     error: oneLine(e.error, 300) || null,
+    engine: normalizeEngine(e.engine),
+    rev: int(e.rev, 0, 1e9, 0),
   };
 }
 
