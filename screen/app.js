@@ -544,6 +544,11 @@ const SOIL_STATES = ['clean', 'sweaty', 'dirty'];
 const SOCIAL_MODES = ['none', 'text', 'call', 'in_person', 'group'];
 const SOCIAL_TONES = ['none', 'warm', 'casual', 'tense'];
 const COGNITIVE_MODES = ['quiet_rest', 'ordinary', 'focused_work', 'intense_strain'];
+const EXERCISE_INTENSITIES = ['light', 'moderate', 'intense'];
+const EXERCISE_FOCUSES = ['cardio', 'general', 'strength'];
+const exerciseOrNull = (raw) => (isObj(raw) && isoOrNull(raw.at) && EXERCISE_INTENSITIES.indexOf(raw.intensity) >= 0
+  ? { at: raw.at, intensity: raw.intensity, focus: oneOf(raw.focus, EXERCISE_FOCUSES, 'general') }
+  : null);
 
 function normalizeEngineBody(raw) {
   const o = isObj(raw) ? raw : {};
@@ -605,6 +610,9 @@ function normalizeEngineBody(raw) {
     lowMentalSince: isoOrNull(o.lowMentalSince),
     refractoryUntil: isoOrNull(o.refractoryUntil),
     highDesireSince: isoOrNull(o.highDesireSince),
+    lastExercise: exerciseOrNull(o.lastExercise),
+    postWorkoutThirstUntil: isoOrNull(o.postWorkoutThirstUntil),
+    postWorkoutHungerUntil: isoOrNull(o.postWorkoutHungerUntil),
   };
 }
 

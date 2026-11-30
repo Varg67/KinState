@@ -30,6 +30,7 @@ export function emptyEngine() {
     inSocialSince: null, lastChatActivityAt: null, socialMode: 'none', socialTone: 'none', intimateComfort: false, lowSolitudeSince: null,
     cognitiveMode: 'ordinary', lowMentalSince: null,
     refractoryUntil: null, highDesireSince: null,
+    lastExercise: null, postWorkoutThirstUntil: null, postWorkoutHungerUntil: null,
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null,
   };
 }

@@ -57,6 +57,7 @@ As correlações entre necessidades, a partir do relatório do Agente 2. O detal
 | Social moderado: "Craving warm, genuine company"; nota leve do Social calada durante a conversa; ganho contínuo +20/h na conversa | Feito |
 | Desejo: freio de "Drunk" ×0,6; suor não freia mais, só Higiene < 20 ou sujo | Feito |
 | Cochilo além de 1,5 h vira sono e adia a próxima hora de dormir em até 2 h | Feito |
+| Exercício: Energia −8/−15/−25; moderado e intenso suam (Higiene −20, Sede −15); Sede e Fome ×1,25 por 2 h e 2,5 h; Mental +10 no leve e moderado; banho no mesmo turno vem por último; um suor por turno | Feito (em uso na Fase 4) |
 
 ### 0.2 O que mudou na versão 4 (KinState 0.3.0)
 

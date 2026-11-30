@@ -405,10 +405,12 @@ export function rateOf(id, m) {
     if (activeUntil(s.mealProfileUntil, atMs) && s.mealProfile && MEAL_PROF_MULT[s.mealProfile] && MEAL_PROF_MULT[s.mealProfile] !== 1) {
       apply(s.mealProfile === 'sugary' ? 'Sugary food' : 'Rich meal', MEAL_PROF_MULT[s.mealProfile]);
     }
+    if (activeUntil(s.postWorkoutHungerUntil, atMs)) apply('After a workout', POST_WORKOUT_MULT);
   } else if (id === 'thirst') {
     const habit = HYDRATION_MULT[m.profile.hydration] ?? 1.0;
     if (habit !== 1) apply(m.profile.hydration === 'hydrated' ? 'Drinks water often' : 'Forgets to drink', habit);
     if (activeUntil(s.alcoholDehydrateUntil, atMs) || (s.alcoholUnits || 0) >= 0.8) apply('Recent alcohol', 1.3);
+    if (activeUntil(s.postWorkoutThirstUntil, atMs)) apply('After a workout', POST_WORKOUT_MULT);
   } else if (id === 'energy') {
     const eAge = energyAgeMult(m.profile.age);
     if (eAge !== 1) apply(m.profile.age >= 60 ? 'Age 60+' : 'Age 50+', eAge);
@@ -721,6 +723,40 @@ export function applyHygiene({ values, state, action, at }) {
   }
 }
 
+/** A workout's Energy cost by intensity, and its after-effects on the Hunger and Thirst rates. */
+export const EXERCISE_ENERGY = { light: 8, moderate: 15, intense: 25 };
+export const EXERCISE_FOCUSES = ['cardio', 'general', 'strength'];
+export const POST_WORKOUT_MULT = 1.25;
+export const POST_WORKOUT_THIRST_H = 2;
+export const POST_WORKOUT_HUNGER_H = 2.5;
+const EXERCISE_THIRST = 15;
+const EXERCISE_MENTAL = 10;
+
+/**
+ * Applies a workout: Energy by intensity; moderate and intense also sweat and take Thirst at once; any workout makes
+ * Hunger and Thirst drop faster for a while. Its +Mental (light and moderate only: an intense one leaves no headroom)
+ * is gated on `snapshot`, so the workout's own Energy cost does not halve it. `focus` is only kept, for the future
+ * Physical subsystem. An unknown intensity applies nothing.
+ * @returns {boolean} whether it was applied
+ */
+export function applyExercise({ values, state, intensity, focus = 'general', at, snapshot = { ...values } }) {
+  // own keys only: an intensity such as 'constructor' would read an inherited function and make Energy NaN
+  if (!Object.prototype.hasOwnProperty.call(EXERCISE_ENERGY, intensity)) return false;
+  const cost = EXERCISE_ENERGY[intensity];
+  if (values.energy !== undefined) values.energy = round(clamp(values.energy - cost, 0, 100), 6);
+  if (intensity !== 'light') {
+    applyHygiene({ values, state, action: 'sweaty', at });
+    if (values.thirst !== undefined) values.thirst = round(clamp(values.thirst - EXERCISE_THIRST, 0, 100), 6);
+  }
+  state.postWorkoutThirstUntil = new Date(at.getTime() + POST_WORKOUT_THIRST_H * 3600e3).toISOString();
+  state.postWorkoutHungerUntil = new Date(at.getTime() + POST_WORKOUT_HUNGER_H * 3600e3).toISOString();
+  if (intensity !== 'intense' && values.mental !== undefined) {
+    values.mental = round(clamp(values.mental + EXERCISE_MENTAL * mentalGainMult(snapshot, state), 0, 100), 6);
+  }
+  state.lastExercise = { at: at.toISOString(), intensity, focus: EXERCISE_FOCUSES.includes(focus) ? focus : 'general' };
+  return true;
+}
+
 /** Applies full intimacy or solo relief on Desire and cross-linked needs (its +Mental gated on `snapshot`). */
 export function applyIntimacy({ values, state, profile, kind = 'intimacy', at, snapshot = { ...values } }) {
   if (kind === 'solo') {
@@ -745,8 +781,8 @@ export function applyIntimacy({ values, state, profile, kind = 'intimacy', at, s
  * hygiene and bathroom, then the meal (so a drink with it sees the fuller stomach), then drinks, then ONE dominant
  * activity: intimacy, else exercise, else fun and social (one tier: a party is both, and its +Mental is the larger of
  * the two, not their sum). Every gate on a gain reads the values from before the turn.
- * Exercise has no rule in the spec yet (rates, sweat, calories), so an exercise event is not applied: it only wins
- * over fun and social, so a workout is not counted as a leisure session.
+ * A workout outranks fun and social so it is not also counted as a leisure session; one with an unknown intensity is
+ * ignored, so a malformed workout cannot erase a real fun or social event of the same turn.
  * @param {{ values: Object<string, number>, state: Partial<Engine>, profile: Profile, health?: { condition: string, stage: string }|null,
  *   events: Array<{ kind: 'hygiene'|'bathroom'|'meal'|'drink'|'intimacy'|'exercise'|'fun'|'social' } & Object<string, any>>, at: Date }} input
  * @returns {{ applied: string[] }}
@@ -756,8 +792,21 @@ export function applySceneEvents({ values, state, profile, health = null, events
   const applied = [];
   const of = (kind) => events.filter((e) => e && e.kind === kind);
 
-  for (const e of of('hygiene')) { applyHygiene({ values, state, action: e.action, at }); applied.push('hygiene'); }
-  // Washing comes first on purpose: what follows meets the Kin clean, so the snapshot takes the washed Hygiene.
+  const intimacy = of('intimacy')[0];
+  const exercise = of('exercise').find((e) => Object.prototype.hasOwnProperty.call(EXERCISE_ENERGY, e.intensity));
+  // A workout or intimacy in the turn: washing is what ends it (trained, then showered), so it goes last. The act's
+  // own sweat is the turn's only sweat: a separate "sweaty" event in the same turn is the same sweat, not a second one.
+  const washLast = Boolean(intimacy || exercise);
+  const actSweats = Boolean(intimacy) || Boolean(exercise && exercise.intensity !== 'light');
+  const washing = (e) => e.action === 'shower' || e.action === 'freshen_up';
+  let sweated = actSweats;
+  for (const e of of('hygiene')) {
+    if (washLast && washing(e)) continue;
+    if (e.action === 'sweaty') { if (sweated) continue; sweated = true; }
+    applyHygiene({ values, state, action: e.action, at });
+    applied.push('hygiene');
+  }
+  // Washing that came first: what follows meets the Kin clean, so the snapshot takes the washed Hygiene.
   if (applied.includes('hygiene') && values.hygiene !== undefined) snapshot.hygiene = values.hygiene;
   if (of('bathroom').length && values.bladder !== undefined) { values.bladder = 100; applied.push('bathroom'); }
   for (const e of of('meal')) {
@@ -769,12 +818,12 @@ export function applySceneEvents({ values, state, profile, health = null, events
     applied.push('drink');
   }
 
-  const intimacy = of('intimacy')[0];
   if (intimacy) {
     applyIntimacy({ values, state, profile, kind: intimacy.kind, at, snapshot });
     applied.push('intimacy');
-  } else if (of('exercise').length) {
-    // not supported yet: see above
+  } else if (exercise) {
+    applyExercise({ values, state, intensity: exercise.intensity, focus: exercise.focus, at, snapshot });
+    applied.push('exercise');
   } else {
     const fun = of('fun')[0];
     const social = of('social')[0];
@@ -790,6 +839,9 @@ export function applySceneEvents({ values, state, profile, health = null, events
       applied.push('fun');
     }
     if (mentalBefore !== undefined) values.mental = round(Math.max(values.mental, mentalBefore + socialMental), 6);
+  }
+  if (washLast) {
+    for (const e of of('hygiene').filter(washing)) { applyHygiene({ values, state, action: e.action, at }); applied.push('hygiene'); }
   }
   return { applied };
 }

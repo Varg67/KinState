@@ -9,8 +9,9 @@ O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/
 - Social sobe durante a conversa (+20/h × modo × tom) e o moderado diz "Craving warm, genuine company".
 - Desejo: freio de "Drunk" ×0,6; suor não freia mais.
 - Cochilo longo vira sono e adia a próxima hora de dormir em até 2 h.
+- Exercício (`applyExercise`): Energia −8/−15/−25, suor no moderado e intenso, Sede e Fome mais rápidas depois do treino, +10 de Mental no leve e moderado; banho no mesmo turno vem por último; um suor por turno.
 - Revisão independente: cochilo contado duas vezes na primeira ativação, cochilo trocando as horas da noite, qualidade da noite não guardada.
-- 252 testes.
+- 273 testes.
 
 ## 0.3.0 · 30 nov 2026
 

@@ -132,12 +132,17 @@ test('H-1 intimacy reads the pre-turn snapshot: Fun 55 (ok), Mental 31, and the 
   assert.equal(late.mental, 23.5);
 });
 
-test('H-1 exercise wins over fun and social but is not applied (no rule yet); fun + social share one Mental gain', () => {
+test('H-1 exercise wins over fun and social (fun not counted); fun + social share one Mental gain', () => {
   const at = D(AT);
   const v = { fun: 40, social: 40, mental: 40, energy: 80, solitude: 80 };
-  const r = applySceneEvents({ values: v, state: eng(), profile: prof(), at, events: [{ kind: 'exercise' }, { kind: 'fun', engagement: 'loved', duration: 'short' }] });
-  assert.deepEqual(r.applied, []);
+  const r = applySceneEvents({ values: v, state: eng(), profile: prof(), at, events: [{ kind: 'exercise', intensity: 'light' }, { kind: 'fun', engagement: 'loved', duration: 'short' }] });
+  assert.deepEqual(r.applied, ['exercise']);
   assert.equal(v.fun, 40);
+  assert.equal(v.mental, 50, 'the workout’s +10, not the fun');
+  const u = { fun: 40, mental: 40 };
+  assert.deepEqual(applySceneEvents({ values: u, state: eng(), profile: prof(), at, events: [{ kind: 'exercise' }, { kind: 'fun', engagement: 'loved', duration: 'short' }] }).applied, ['fun'],
+    'no intensity: the workout is ignored and the fun applies');
+  assert.ok(u.fun > 40);
   const p = { fun: 40, social: 40, mental: 40, energy: 80, solitude: 80 };
   const r2 = applySceneEvents({ values: p, state: eng(), profile: prof(), at, events: [{ kind: 'social', mode: 'group', tone: 'warm', duration: 'medium' }, { kind: 'fun', engagement: 'loved', duration: 'medium' }] });
   assert.deepEqual(r2.applied, ['social', 'fun']);
