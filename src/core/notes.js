@@ -3,8 +3,8 @@
 //   [body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34, last ate 4 h ago)
 //   [cycle] PMS (day 25 of 28).
 // Pure: no Node.
-import { NEEDS, CYCLE_PHASES, ALCOHOL_NOTES, alcoholStateOf, bandOf, factOf, needOf, uiVal } from './needs.js';
-import { isHungover } from './engine.js';
+import { NEEDS, CYCLE_PHASES, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
+import { isHungover, interactionPhase } from './engine.js';
 import { clockText } from './time.js';
 
 export const BODY_KEY = 'body';
@@ -23,27 +23,26 @@ const SECONDARY_NEEDS = new Set(['fun', 'social', 'solitude', 'desire']);
 const ALCOHOL_RANK = { 'Very drunk': 3, Drunk: 3, Hungover: 2, Tipsy: 2, Buzzed: 1, Fine: 0 };
 
 /** Canonical state key for Hygiene, unifying value bands with soilState ('clean' | 'sweaty' | 'dirty'). */
-export function hygieneFact(value, soilState = 'clean') {
-  const r = uiVal(value);
-  if (r < 15) return 'Smelly';
-  if (r < 30) return soilState === 'sweaty' ? 'Feeling dirty and sweaty' : 'Feeling dirty';
+export function hygieneFact(value, soilState = 'clean', band = bandOf(value)) {
+  if (band === 'strong') return 'Smelly';
+  if (band === 'moderate') return soilState === 'sweaty' ? 'Feeling dirty and sweaty' : 'Feeling dirty';
   if (soilState === 'dirty') return 'Got dirty, needs to wash up';
   if (soilState === 'sweaty') return 'Sweaty from exertion';
-  return r < 50 ? 'Needs a shower' : FINE;
+  return band === 'mild' ? 'Needs a shower' : FINE;
 }
 
 /**
- * Canonical state key for one need (stored in `needs[id].told.text` without dynamic timestamps: Fix G2).
- * Bladder is silent at 30 and above.
+ * Canonical state key for one need (stored in `needs[id].told.text` without dynamic timestamps).
+ * `band` is the need's band with hysteresis (the value's own band when not given). Bladder is silent at 30 and above.
  */
-export function toldFact(id, value, engine = null, now = null) {
+export function toldFact(id, value, engine = null, now = null, band = bandOf(value)) {
   const r = uiVal(value);
-  if (id === 'bladder') return r >= BLADDER_FROM ? FINE : factOf(id, value);
-  if (id === 'hygiene') return hygieneFact(value, (engine && engine.soilState) || 'clean');
-  if (id === 'hunger' && r >= 50 && engine && engine.stuffedUntil && now && now.getTime() < Date.parse(engine.stuffedUntil)) {
+  if (id === 'bladder') return r >= BLADDER_FROM ? FINE : factOf(id, value, band);
+  if (id === 'hygiene') return hygieneFact(value, (engine && engine.soilState) || 'clean', band);
+  if (id === 'hunger' && band === 'ok' && engine && engine.stuffedUntil && now && now.getTime() < Date.parse(engine.stuffedUntil)) {
     return 'Uncomfortably full';
   }
-  return factOf(id, value);
+  return factOf(id, value, band);
 }
 
 /** Severity rank (0..3) of a canonical need fact. */
@@ -51,6 +50,7 @@ export function factRank(id, fact, value) {
   if (!fact || fact === FINE) return 0;
   if (id === 'hunger' && fact === 'Uncomfortably full') return 1;
   if (id === 'hygiene' && (fact === 'Sweaty from exertion' || fact === 'Got dirty, needs to wash up')) return 1;
+  if (id === 'hygiene' && fact === 'Feeling dirty and sweaty') return 2; // the moderate band, also inside its deadband
   const need = needOf(id);
   const idx = need ? need.facts.indexOf(fact) : -1;
   if (idx >= 0) return idx + 1;
@@ -128,7 +128,8 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz })
       const inGrace = Boolean(bladderToldAt) && now.getTime() - Date.parse(bladderToldAt) < BLADDER_GRACE_MIN * 60000;
       const needsCharge = 3 > prevRank;
       const atCap = bSt.updatesMax !== null && bSt.updatesToday >= bSt.updatesMax;
-      if (!inGrace && !(needsCharge && atCap)) nextB = 'At the limit';
+      const emergency = bSt.updatesMax !== null && bSt.updatesToday <= bSt.updatesMax;
+      if (!inGrace && !(needsCharge && atCap && !emergency)) nextB = 'At the limit';
     } else if (prevB === 'At the limit') {
       nextB = FINE;
     }
@@ -151,14 +152,19 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz })
     };
   }
 
+  // The band with hysteresis from the one kept in status.json (none kept: the value's own band).
+  const bands = {};
+  for (const id of Object.keys(needs)) bands[id] = bandWithHysteresis(needs[id].value, needs[id].band || 'ok');
   // Maslow physiological priority: any primary need in strong (0–14) hides mild secondary needs
-  const hasStrongPrimary = [...PRIMARY_NEEDS].some((id) => needs[id] && bandOf(needs[id].value) === 'strong');
+  const hasStrongPrimary = [...PRIMARY_NEEDS].some((id) => needs[id] && bands[id] === 'strong');
+  // Mid-conversation, a mild "wants company" is not true; the stronger bands still are.
+  const inConversation = Boolean(engine && interactionPhase(engine, now.getTime()) === 'active');
 
   const items = NEEDS.filter((n) => needs[n.id]).map((n) => {
     const st = needs[n.id];
     const before = st.told ? st.told.text : FINE;
     const prevRank = st.lastChargedRank || 0;
-    const rawFact = toldFact(n.id, st.value, engine, now);
+    const rawFact = toldFact(n.id, st.value, engine, now, bands[n.id]);
     const rawRank = factRank(n.id, rawFact, st.value);
 
     // Bladder 30m grace: freeze visible key to `before` while within grace and not recovering to FINE
@@ -168,16 +174,18 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz })
     let fact = inGrace ? before : rawFact;
     let rank = inGrace ? factRank(n.id, before, st.value) : rawRank;
     let maslowSuppressed = false;
-    if (hasStrongPrimary && SECONDARY_NEEDS.has(n.id) && rank === 1) {
+    if (rank === 1 && ((hasStrongPrimary && SECONDARY_NEEDS.has(n.id)) || (n.id === 'social' && inConversation))) {
       fact = FINE;
       rank = 0;
       maslowSuppressed = true;
     }
 
-    // Fix G1: returning to FINE never costs updatesToday and is never blocked by updatesMax
+    // Returning to FINE never costs updatesToday and is never blocked by updatesMax. The first entry into the strong
+    // band past the cap still goes out once a day: updatesToday above updatesMax marks that it already did.
     const needsCharge = fact !== FINE && rank > prevRank;
     const atCap = st.updatesMax !== null && st.updatesToday >= st.updatesMax;
-    if (needsCharge && atCap) {
+    const emergency = rank === 3 && prevRank < 3 && st.updatesMax !== null && st.updatesToday <= st.updatesMax;
+    if (needsCharge && atCap && !emergency) {
       fact = before;
       rank = factRank(n.id, before, st.value);
     }

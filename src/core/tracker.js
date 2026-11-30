@@ -7,7 +7,7 @@ import { askedKeys } from './prompts.js';
 import { factRank, FINE } from './notes.js';
 import { dayKey, nextQuarter } from './time.js';
 import { normalizeEntry } from './state.js';
-import { uiVal } from './needs.js';
+import { uiVal, bandWithHysteresis } from './needs.js';
 
 /** @import { Entry, Engine, Profile, NeedState, Bootstrap } from './state.js' */
 
@@ -17,8 +17,8 @@ const DESIRE_START = 100; // a Desire that appears later (the libido was none) s
 /** An engine record that knows nothing yet. @returns {Engine} */
 export function emptyEngine() {
   return {
-    at: null, values: {}, asleep: false, awakeOverride: false, awakeOverrideUntil: null, sceneWakeAt: null, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
-    awakeSince: null, lastSleepHours: null, zeroEnergySince: null,
+    at: null, values: {}, asleep: false, awakeOverride: false, awakeOverrideUntil: null, sceneWakeAt: null, bedtimeDelayMin: 0, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
+    awakeSince: null, lastSleepHours: null, lastSleepQuality: null, zeroEnergySince: null,
     lastMealAt: null, lastFood: '', mealProfile: null, mealProfileUntil: null, stuffedUntil: null, starvingSince: null,
     dailyIntake: 0, dayTrackedMin: 0, lastBalanceStep: null,
     lastDrinkAt: null, lastDrink: '', caffeineAt: null, caffeineLoan: 0, caffeineCrashAt: null, caffeineDosesSinceSleep: 0,
@@ -88,6 +88,8 @@ export function advance(entry, { profile, tz, now }) {
       updatesToday: before && !newDay ? before.updatesToday : 0,
       updatesMax: NEED_RULES[id].cap,
       lastChargedRank: before && !newDay ? (before.lastChargedRank || 0) : resetRank,
+      // Kept on every run, told or not, so the deadband follows the value and not only what was sent.
+      band: bandWithHysteresis(val, before && before.band ? before.band : 'ok'),
     };
   }
   return {
@@ -185,6 +187,7 @@ export function startTracking(entry, { profile, tz, now }) {
       updatesToday: 0,
       updatesMax: NEED_RULES[id].cap,
       lastChargedRank: 0,
+      band: 'ok',
       recent: (b ? b.recent : [])
         .filter((r) => r.need === id)
         .sort((x, y) => Date.parse(y.at || '') - Date.parse(x.at || ''))

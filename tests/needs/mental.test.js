@@ -1,12 +1,14 @@
-// Mental: base 3.5/h awake × resilience × max(scene/work, tense 1.6) × bodily strain (cap 1.8), clamp [1.5, 14];
-// asleep +10 × quality; quiet_rest +8 / strain.
+// Mental: base 3.5/h awake × resilience × max(scene/work, tense 1.6) × bodily strain (smooth curve toward 1.9),
+// clamp [1.5, 14]; asleep +10 × quality; quiet_rest +8 / strain, never above what sleep gives.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rateOf, simulate, nextChanges, mentalBodyFactor, isWorking, applyDrink, applyHygiene, applyIntimacy, applySocialActivity } from '../../src/core/engine.js';
 import { factOf } from '../../src/core/needs.js';
 import { bodyNote } from '../../src/core/notes.js';
 import { startingValues } from '../../src/core/bootstrap.js';
-import { SP, UTC, prof, eng, D, mom, approx, sim, chunked, allNeeds, inRange } from './_helpers.js';
+import { SP, UTC, prof, eng, D, mom, approx, sim, chunked, allNeeds, inRange, mBody } from './_helpers.js';
+
+const r2 = (n) => Math.round(n * 100) / 100;
 
 const AT = '2026-11-29T15:00:00Z'; // Sunday
 const r = (p, extra) => rateOf('mental', mom(p, extra)).perHour; // signed
@@ -26,25 +28,26 @@ test('mental rateOf by hand: resilience, work load, scene, tense conflict', () =
   approx(assert, r({}, { state: tense(20) }), -3.5, 1e-9, 'holdover: not active');
 });
 
-test('mentalBodyFactor: every additive term, cap 1.8', () => {
+test('mentalBodyFactor: every additive term, then the smooth curve toward 1.9', () => {
   const f = (values, extra = {}) => mentalBodyFactor({ values, state: eng(), ...extra }, D(AT).getTime());
   approx(assert, f({}), 1, 1e-9);
-  approx(assert, f({ energy: 29 }), 1.3, 1e-9);
-  approx(assert, f({ hunger: 14 }), 1.25, 1e-9);
-  approx(assert, f({ thirst: 14 }), 1.25, 1e-9);
-  approx(assert, f({ hygiene: 14 }), 1.1, 1e-9);
-  approx(assert, f({ desire: 14 }), 1.15, 1e-9);
-  approx(assert, f({}, { health: { condition: 'headache', stage: 'start' } }), 1.175, 1e-9);
-  approx(assert, f({}, { phase: 'pms' }), 1.1, 1e-9);
-  approx(assert, mentalBodyFactor({ values: {}, state: eng({ alcoholUnits: 2 }) }, 0), 1.3, 1e-9);
-  approx(assert, f({ bladder: 1, energy: 1, hunger: 1, thirst: 1, solitude: 1 }), 1.8, 1e-9);
+  approx(assert, f({ energy: 29 }), mBody(0.3), 1e-9);
+  approx(assert, f({ hunger: 14 }), mBody(0.25), 1e-9);
+  approx(assert, f({ thirst: 14 }), mBody(0.25), 1e-9);
+  approx(assert, f({ hygiene: 14 }), mBody(0.1), 1e-9);
+  approx(assert, f({ desire: 14 }), mBody(0.15), 1e-9);
+  approx(assert, f({}, { health: { condition: 'headache', stage: 'start' } }), mBody(0.175), 1e-9);
+  approx(assert, f({}, { phase: 'pms' }), mBody(0.1), 1e-9);
+  approx(assert, mentalBodyFactor({ values: {}, state: eng({ alcoholUnits: 2 }) }, 0), mBody(0.3), 1e-9);
+  approx(assert, f({ bladder: 1, energy: 1, hunger: 1, thirst: 1, solitude: 1 }), mBody(1.45), 1e-9);
+  assert.ok(f({ bladder: 1, energy: 1, hunger: 1, thirst: 1, solitude: 1 }) < 1.9);
 });
 
 test('mental rateOf: strain multiplies, the ceiling 14 holds, quiet rest divides, asleep +10 × q', () => {
-  approx(assert, r({}, { values: { energy: 20 }, phase: 'period' }), -4.9, 1e-9);
-  approx(assert, r({ cognitiveResilience: 'sensitive' }, { values: { energy: 1, bladder: 1, hunger: 1 }, state: eng({ cognitiveMode: 'intense_strain' }) }), -13.61, 1e-9);
+  approx(assert, r({}, { values: { energy: 20 }, phase: 'period' }), -r2(3.5 * mBody(0.4)), 1e-9);
+  approx(assert, r({ cognitiveResilience: 'sensitive' }, { values: { energy: 1, bladder: 1, hunger: 1 }, state: eng({ cognitiveMode: 'intense_strain' }) }), -r2(3.5 * 1.2 * 1.8 * mBody(0.95)), 1e-9);
   approx(assert, r({}, { state: eng({ cognitiveMode: 'quiet_rest' }) }), 8, 1e-9);
-  approx(assert, r({}, { state: eng({ cognitiveMode: 'quiet_rest' }), values: { energy: 20, hygiene: 10, desire: 10, social: 10, fun: 10 } }), 4.44, 1e-9, '8 / 1.8 (strain 1.85 capped)');
+  approx(assert, r({}, { state: eng({ cognitiveMode: 'quiet_rest' }), values: { energy: 20, hygiene: 10, desire: 10, social: 10, fun: 10 } }), r2(8 / mBody(0.85)), 1e-9, '8 / strain');
   approx(assert, r({}, { asleep: true, sleepQuality: 0.85 }), 8.5, 1e-9);
 });
 

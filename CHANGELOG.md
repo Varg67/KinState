@@ -2,6 +2,16 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
+## 0.4.0 · 30 nov 2026 (Fase 2: correlações)
+- Histerese nas faixas das notas: oscilar entre 49 e 51 não gasta mais o teto diário; a faixa mais grave fura o teto uma vez.
+- Eventos compostos (`applySceneEvents`) numa ordem fixa: banho → refeição → bebida → uma atividade; o vinho do jantar não conta mais como "estômago vazio".
+- Mental: curva suave do peso do corpo, ganhos travados bêbado ou saturado de gente, ressaca acorda com Mental ≤ 45, descanso quieto nunca rende mais que o sono.
+- Social sobe durante a conversa (+20/h × modo × tom) e o moderado diz "Craving warm, genuine company".
+- Desejo: freio de "Drunk" ×0,6; suor não freia mais.
+- Cochilo longo vira sono e adia a próxima hora de dormir em até 2 h.
+- Revisão independente: cochilo contado duas vezes na primeira ativação, cochilo trocando as horas da noite, qualidade da noite não guardada.
+- 252 testes.
+
 ## 0.3.0 · 30 nov 2026
 
 ### Novo

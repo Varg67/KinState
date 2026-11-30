@@ -419,13 +419,17 @@ export function startingValues(facts, at, rawProfile) {
       body.asleep = true;
       body.sleepSource = 'scene';
       const napSoFar = Math.min(1.5, sleep.naps_h || 0.5);
-      body.sleepSince = ago(napSoFar);
+      // The nap as long as it really is (naps_h counts naps since the main sleep, read as this one): past the ceiling
+      // it is counted as sleep on waking and pushes the next bedtime back.
+      body.sleepSince = ago(sleep.naps_h || 0.5);
       // A nap lasts about 1.5 h in all (at least 15 more minutes), not until Energy is full.
       body.sceneWakeAt = new Date(at.getTime() + Math.max(0.25, 1.5 - napSoFar) * 3600e3).toISOString();
       body.sleepQuality = 1;
       body.sleepStartEnergy = val;
       body.lastSleepHours = sleep.slept_h;
-      body.awakeSince = ago(Math.max(0, sleep.ended_h - 2 * sleep.naps_h));
+      body.lastSleepQuality = clamp(qMult, 0.6, 1.15);
+      // The awake clock from the end of the main sleep: waking from this nap takes twice its length off it.
+      body.awakeSince = ago(sleep.ended_h);
     } else {
       const awakeH = Math.max(0, sleep.ended_h - sleep.naps_h);
       const coffee = drink && drink.type === 'caffeinated' && drink.h <= sleep.ended_h ? (CAFFEINE_BASE[drink.amount] || 10) : 0;
@@ -441,6 +445,7 @@ export function startingValues(facts, at, rawProfile) {
       body.awakeOverride = true;
       body.awakeOverrideUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
       body.lastSleepHours = sleep.slept_h;
+      body.lastSleepQuality = clamp(qMult, 0.6, 1.15);
       body.awakeSince = ago(Math.max(0, sleep.ended_h - 2 * sleep.naps_h));
       if (answers.energy.start === 0) body.zeroEnergySince = at.toISOString();
     }

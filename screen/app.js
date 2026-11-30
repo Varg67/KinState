@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -102,7 +102,7 @@ const NEEDS = [
   { id: 'bladder', label: 'Bladder', icon: 'bladder', facts: ['Needs the bathroom', 'Needs to go badly', 'At the limit'] },
   { id: 'hygiene', label: 'Hygiene', icon: 'hygiene', facts: ['Needs a shower', 'Feeling dirty', 'Smelly'] },
   { id: 'fun', label: 'Fun', icon: 'fun', facts: ['Needs a distraction', "Restless, hasn't done anything fun in a while", 'Seriously bored, craving something engaging'] },
-  { id: 'social', label: 'Social', icon: 'social', facts: ['Wants company', "Misses people, hasn't had real company in a while", 'Feeling isolated'] },
+  { id: 'social', label: 'Social', icon: 'social', facts: ['Wants company', 'Craving warm, genuine company', 'Feeling isolated'] },
   { id: 'solitude', label: 'Solitude', icon: 'solitude', facts: ['Could use some quiet space', 'Socially drained, needs alone time', 'Overstimulated, really needs to be alone'] },
   { id: 'mental', label: 'Mental', icon: 'mental', facts: ['Head feels a bit tired, could use a short break', 'Mentally drained, hard to concentrate', "Mentally fried, can't focus or process much right now"] },
   { id: 'desire', label: 'Desire', icon: 'desire', facts: ['Desire a bit high', 'High desire', 'Very high desire'] },
@@ -137,9 +137,21 @@ function bandOf(value) {
   return 'strong';
 }
 
-function factOf(needId, value) {
+const BAND_RANK = { ok: 0, mild: 1, moderate: 2, strong: 3 };
+
+function bandWithHysteresis(value, prevBand = 'ok', deadband = 3) {
+  const v = uiVal(value);
+  const raw = bandOf(v);
+  if (!(prevBand in BAND_RANK) || BAND_RANK[raw] >= BAND_RANK[prevBand]) return raw;
+  let b = prevBand;
+  if (b === 'strong' && v >= 15 + deadband) b = 'moderate';
+  if (b === 'moderate' && v >= 30 + deadband) b = 'mild';
+  if (b === 'mild' && v >= 50 + deadband) b = 'ok';
+  return b;
+}
+
+function factOf(needId, value, band = bandOf(value)) {
   const need = needOf(needId);
-  const band = bandOf(value);
   if (!need || band === 'ok') return 'Fine';
   return need.facts[{ mild: 0, moderate: 1, strong: 2 }[band]];
 }
@@ -192,7 +204,7 @@ function moodLine(mood) {
   const about = { myself: 'themself', 'my body': 'the body', 'the person': 'you' }[mood.about] || mood.about;
   return `${word}, about ${about}`;
 }
-return { NEEDS, NEED_IDS, needOf, BANDS, clampValue, uiVal, bandOf, factOf, bandWords, squaresOf, ALCOHOL_NOTES, alcoholStateOf, CONDITIONS, STAGES, CYCLE_PHASES, MOODS, MOOD_ABOUT, moodLine };
+return { NEEDS, NEED_IDS, needOf, BANDS, clampValue, uiVal, bandOf, bandWithHysteresis, factOf, bandWords, squaresOf, ALCOHOL_NOTES, alcoholStateOf, CONDITIONS, STAGES, CYCLE_PHASES, MOODS, MOOD_ABOUT, moodLine };
 });
 
 __def("src/core/prompts.js", function () {
@@ -439,6 +451,8 @@ const profileOf = (settings, kinId) => (kinId && settings.profiles[kinId]) || no
 
 const refill = (r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), where: oneLine(r.where, 40), delta: int(r.delta, -100, 100, 0) });
 
+const NEED_BANDS = ['ok', 'mild', 'moderate', 'strong'];
+
 function normalizeNeed(raw) {
   const n = isObj(raw) ? raw : {};
   const textAt = (x) => (isObj(x) && oneLine(x.text, 80) ? { text: oneLine(x.text, 80), at: isoOrNull(x.at) } : null);
@@ -452,6 +466,7 @@ function normalizeNeed(raw) {
     updatesToday: int(n.updatesToday, 0, 999, 0),
     updatesMax: n.updatesMax == null ? null : int(n.updatesMax, 0, 999, 0),
     lastChargedRank: int(n.lastChargedRank, 0, 3, 0),
+    band: oneOf(n.band, NEED_BANDS, 'ok'),
   };
 }
 
@@ -518,7 +533,7 @@ function normalizeFacts(key, raw) {
 
 const exact = (v) => Math.round(clampValue(v) * 1e6) / 1e6;
 const sessionOrNull = (raw) => (isObj(raw) && Number.isFinite(Number(raw.credited))
-  ? { credited: int(raw.credited, 0, 100, 0), updatedAt: isoOrNull(raw.updatedAt) }
+  ? { credited: nonNeg(raw.credited, 100, 2), updatedAt: isoOrNull(raw.updatedAt) }
   : null);
 
 const SLEEP_SOURCES = ['schedule', 'scene', 'exhaustion'];
@@ -539,12 +554,14 @@ function normalizeEngineBody(raw) {
     awakeOverride: o.awakeOverride === true,
     awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
     sceneWakeAt: isoOrNull(o.sceneWakeAt),
+    bedtimeDelayMin: int(o.bedtimeDelayMin, 0, 120, 0),
     sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
     sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
     sleepSince: isoOrNull(o.sleepSince),
     sleepStartEnergy: o.sleepStartEnergy == null || !Number.isFinite(Number(o.sleepStartEnergy)) ? null : exact(o.sleepStartEnergy),
     awakeSince: isoOrNull(o.awakeSince),
     lastSleepHours: o.lastSleepHours != null && Number.isFinite(ls) && ls >= 0 ? nonNeg(ls, 48, 2) : null,
+    lastSleepQuality: o.lastSleepQuality != null && Number.isFinite(Number(o.lastSleepQuality)) ? Math.min(1.15, Math.max(0.6, Number(o.lastSleepQuality))) : null,
     zeroEnergySince: isoOrNull(o.zeroEnergySince),
     lastMealAt: isoOrNull(o.lastMealAt),
     lastFood: oneLine(o.lastFood, 40),
@@ -1460,7 +1477,7 @@ function renderRefills(v, needId, n, t) {
 }
 
 function renderTold(v, kin, need, n, t) {
-  const max = n.updatesMax === null ? '' : ` of ${n.updatesMax} at most`;
+  const max = n.updatesMax === null ? '' : n.updatesToday > n.updatesMax ? ` (${n.updatesMax} at most, plus one urgent note)` : ` of ${n.updatesMax} at most`;
   return [
     h('h2', { class: 'section-title' }, `What ${kin.name} was told`),
     n.told
@@ -1727,4 +1744,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.3.0
+// end of KinState screen 0.4.0

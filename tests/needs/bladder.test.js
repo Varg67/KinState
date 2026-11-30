@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { rateOf, simulate, nextChanges, applyDrink, applyHygiene, mentalBodyFactor, bedtimeQuality } from '../../src/core/engine.js';
 import { factOf } from '../../src/core/needs.js';
 import { bodyNote } from '../../src/core/notes.js';
-import { SP, UTC, prof, eng, D, mom, approx, sim, chunked, allNeeds, needState, inRange } from './_helpers.js';
+import { SP, UTC, prof, eng, D, mom, approx, sim, chunked, allNeeds, needState, inRange, mBody } from './_helpers.js';
 
 const r = (p, extra) => -rateOf('bladder', mom(p, extra)).perHour;
 const AT = '2026-11-29T15:00:00Z';
@@ -59,7 +59,7 @@ test('bladder refills/side effects: drinks lower it; a shower is for Hygiene and
 });
 
 test('bladder cross-links: < 15 strains Mental (+0.40), brakes Desire ×0.2, < 30 lowers bedtime quality ×0.85', () => {
-  approx(assert, mentalBodyFactor({ values: { bladder: 14 }, state: eng() }, 0), 1.4, 1e-9);
+  approx(assert, mentalBodyFactor({ values: { bladder: 14 }, state: eng() }, 0), mBody(0.4), 1e-9);
   approx(assert, mentalBodyFactor({ values: { bladder: 14.5 }, state: eng() }, 0), 1, 1e-9, 'uiVal 15');
   approx(assert, -rateOf('desire', mom({ libido: 'medium', age: 35 }, { values: { bladder: 10 } })).perHour, 0.6, 1e-9);
   assert.equal(bedtimeQuality({ values: { bladder: 29 }, profile: prof(), at: D(AT) }), 0.85);
