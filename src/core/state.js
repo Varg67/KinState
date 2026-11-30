@@ -62,6 +62,8 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {Object<string, number>} values
  * @property {boolean} asleep
  * @property {boolean} awakeOverride
+ * @property {string|null} awakeOverrideUntil the first activation's "awake" inside the sleep window holds only until then
+ * @property {string|null} sceneWakeAt a nap from the first activation ends here
  * @property {'schedule'|'scene'|'exhaustion'|null} sleepSource
  * @property {number|null} sleepQuality
  * @property {string|null} sleepSince
@@ -94,6 +96,7 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {string|null} bladderZeroSince
  * @property {string|null} lastShowerAt
  * @property {'clean'|'sweaty'|'dirty'} soilState
+ * @property {string|null} soilSince when the Kin got sweaty or dirty (sweat dries after 4 h, dirt fades after 12 h)
  * @property {string|null} boringUntil
  * @property {string|null} lowFunSince
  * @property {{ credited: number, updatedAt: string|null }|null} funSession
@@ -348,6 +351,8 @@ function normalizeEngineBody(raw) {
   return {
     asleep: o.asleep === true,
     awakeOverride: o.awakeOverride === true,
+    awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
+    sceneWakeAt: isoOrNull(o.sceneWakeAt),
     sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
     sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
     sleepSince: isoOrNull(o.sleepSince),
@@ -380,6 +385,7 @@ function normalizeEngineBody(raw) {
     bladderZeroSince: isoOrNull(o.bladderZeroSince),
     lastShowerAt: isoOrNull(o.lastShowerAt),
     soilState: oneOf(o.soilState, SOIL_STATES, 'clean'),
+    soilSince: isoOrNull(o.soilSince),
     boringUntil: isoOrNull(o.boringUntil),
     lowFunSince: isoOrNull(o.lowFunSince),
     funSession: sessionOrNull(o.funSession),

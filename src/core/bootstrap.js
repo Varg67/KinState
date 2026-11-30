@@ -7,7 +7,7 @@ import { oneLine, normalizeProfile } from './state.js';
 import { BOOTSTRAP_KEYS } from './prompts.js';
 import {
   MEAL_REFILL, DRINK_VOLUMES, DRINK_BLADDER, CAFFEINE_BASE, CAFFEINE_DOSE_EQUIV,
-  STANDARD_DRINKS, APPETITE_MULT, ALCOHOL_TOLERANCE_MULT,
+  STANDARD_DRINKS, APPETITE_MULT, ALCOHOL_TOLERANCE_MULT, HYDRATION_MULT,
 } from './engine.js';
 
 // ------------------------------------------------------------ reading the JSON answer
@@ -355,7 +355,8 @@ export function startingValues(facts, at, rawProfile) {
   if (drink) {
     const hydMult = drink.type === 'regular' ? 1.0 : drink.type === 'caffeinated' ? 0.8 : (drink.alcohol === 'strong' ? 0 : 0.3);
     const gain = DRINK_VOLUMES[drink.amount] * hydMult;
-    const thirstVal = DRANK_AT + gain - lost(7, 0.33, drink.h, sleep);
+    const thirstRate = clamp(7 * (HYDRATION_MULT[profile.hydration] ?? 1.0), 4, 14); // the drinking habit, as Hunger uses the appetite
+    const thirstVal = DRANK_AT + gain - lost(thirstRate, 0.33, drink.h, sleep);
     answers.thirst = {
       answer: `${cap(drink.name) || 'A drink'} · ${hoursText(drink.h)} · ${drink.amount} · ${drink.type}`,
       start: start(thirstVal),
@@ -417,7 +418,10 @@ export function startingValues(facts, at, rawProfile) {
       add('energy', sleep.ended_h, `Slept ${sleep.slept_h} h · ${sleep.quality}`, night - BED_AT);
       body.asleep = true;
       body.sleepSource = 'scene';
-      body.sleepSince = ago(Math.min(1.5, sleep.naps_h || 0.5));
+      const napSoFar = Math.min(1.5, sleep.naps_h || 0.5);
+      body.sleepSince = ago(napSoFar);
+      // A nap lasts about 1.5 h in all (at least 15 more minutes), not until Energy is full.
+      body.sceneWakeAt = new Date(at.getTime() + Math.max(0.25, 1.5 - napSoFar) * 3600e3).toISOString();
       body.sleepQuality = 1;
       body.sleepStartEnergy = val;
       body.lastSleepHours = sleep.slept_h;
@@ -435,6 +439,7 @@ export function startingValues(facts, at, rawProfile) {
       if (coffee) add('energy', drink.h, `${cap(drink.name) || 'A caffeinated drink'} · caffeine`, coffee);
       body.asleep = false;
       body.awakeOverride = true;
+      body.awakeOverrideUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
       body.lastSleepHours = sleep.slept_h;
       body.awakeSince = ago(Math.max(0, sleep.ended_h - 2 * sleep.naps_h));
       if (answers.energy.start === 0) body.zeroEnergySince = at.toISOString();
@@ -466,6 +471,7 @@ export function startingValues(facts, at, rawProfile) {
     add('hygiene', f.shower_h, 'Shower', 0);
     body.lastShowerAt = ago(f.shower_h);
     body.soilState = f.since === 'dirty' ? 'dirty' : f.since === 'sweaty' ? 'sweaty' : 'clean';
+    body.soilSince = body.soilState === 'clean' ? null : at.toISOString();
   }
 
   // 6. Fun

@@ -8,6 +8,8 @@ import { oneLine } from './state.js';
 /** @import { Profile, Engine } from './state.js' */
 
 export const STEP_MIN = 5;
+/** How long the first activation's "awake" holds inside the profile's sleep window before the schedule wins. */
+const AWAKE_OVERRIDE_MS = 2 * 3600e3;
 const STEP_MS = STEP_MIN * 60000;
 /** A longer gap than this (the app was off) is counted as this long: every need has long reached 0 by then. */
 export const MAX_GAP_H = 14 * 24;
@@ -49,6 +51,8 @@ export const MEAL_REFILL = { snack: 20, light: 40, normal: 60, heavy: 80 };
 export const MEAL_INTAKE_PTS = { snack: 1, light: 2, normal: 3, heavy: 4.5 };
 export const SESSION_POINTS = { short: 10, medium: 20, long: 40 };
 
+/** The profile's drinking habit: someone who keeps a bottle nearby gets thirsty slower than someone who forgets. */
+export const HYDRATION_MULT = { hydrated: 0.85, normal: 1.0, 'forgets-to-drink': 1.2 };
 export const APPETITE_MULT = { light: 0.8, normal: 1.0, 'big-eater': 1.25 };
 export const ALCOHOL_TOLERANCE_MULT = { 'doesnt-drink': 1.0, lightweight: 1.3, average: 1.0, 'high-tolerance': 0.75 };
 const SLEEP_TRAIT_MULT = { 'light-sleeper': 0.85, normal: 1.0, 'deep-sleeper': 1.1 };
@@ -356,6 +360,8 @@ export function rateOf(id, m) {
       apply(s.mealProfile === 'sugary' ? 'Sugary food' : 'Rich meal', MEAL_PROF_MULT[s.mealProfile]);
     }
   } else if (id === 'thirst') {
+    const habit = HYDRATION_MULT[m.profile.hydration] ?? 1.0;
+    if (habit !== 1) apply(m.profile.hydration === 'hydrated' ? 'Drinks water often' : 'Forgets to drink', habit);
     if (activeUntil(s.alcoholDehydrateUntil, atMs)) apply('Recent alcohol', 1.3);
   } else if (id === 'energy') {
     const eAge = energyAgeMult(m.profile.age);
@@ -426,13 +432,18 @@ export function isAsleep(date, profile, tz) {
 
 /** Whether the profile's weekday work/study schedule has the Kin working at `date`. */
 export function isWorking(date, profile, tz) {
+  const workday = (weekday) => weekday !== 'Saturday' && weekday !== 'Sunday';
   const p = zonedParts(date, tz);
-  if (p.weekday === 'Saturday' || p.weekday === 'Sunday') return false;
   const from = clockMinutes(profile.workFrom);
   const to = clockMinutes(profile.workTo);
   if (from === to) return false;
   const m = p.h * 60 + p.min;
-  return from < to ? m >= from && m < to : m >= from || m < to;
+  if (from < to) return workday(p.weekday) && m >= from && m < to;
+  // A night shift (22:00–06:00) belongs to the day it starts: Friday's runs into Saturday morning, and Monday
+  // 00:00–06:00 is not a shift when Sunday was off.
+  if (m >= from) return workday(p.weekday);
+  if (m < to) return workday(zonedParts(new Date(date.getTime() - 864e5), tz).weekday);
+  return false;
 }
 
 /** Sleep quality worked out at bedtime: [0.6, 1.15]. */
@@ -544,7 +555,7 @@ export function applyDrink({ values, state, profile, amount, type = 'regular', a
     if (!state.asleep && values.mental !== undefined && mult > 0) {
       values.mental = round(clamp(values.mental + round(5 * mult, 2), 0, 100), 6);
     }
-    const loan = round(energyGain * 0.5, 4);
+    const loan = state.asleep ? 0 : round(energyGain * 0.5, 4); // asleep, no energy was given, so nothing is owed
     if (loan > 0) {
       state.caffeineLoan = round((state.caffeineLoan || 0) + loan, 6);
       state.caffeineCrashAt = new Date(at.getTime() + 4 * 3600e3).toISOString();
@@ -586,11 +597,11 @@ export function applyFunActivity({ values, state, engagement, duration, inSocial
     state.funSession = null;
     return 0;
   }
+  let mult = engagement === 'loved' ? 1.5 : engagement === 'mild' ? 1.0 : 0;
+  if (!mult) return 0; // gave nothing, so it does not use up the session's credit either
   const { delta, session } = applySessionCredit(state.funSession, duration, at);
   state.funSession = session;
   if (!delta) return 0;
-  let mult = engagement === 'loved' ? 1.5 : engagement === 'mild' ? 1.0 : 0;
-  if (!mult) return 0;
   if ((values.energy !== undefined && uiVal(values.energy) < 20)
     || (values.mental !== undefined && uiVal(values.mental) < 20)
     || (health && health.condition === 'headache')) {
@@ -629,25 +640,32 @@ export function applySocialActivity({ values, state, mode = 'in_person', tone = 
   return gain;
 }
 
+/** What sweat and dirt take from Hygiene (the first activation uses the same), and how long each is told. */
+export const SWEAT_HYGIENE = 20;
+export const DIRT_HYGIENE = 22;
+export const SOIL_LASTS_H = { sweaty: 4, dirty: 12 };
+
 /** Applies hygiene events: 'shower' | 'freshen_up' | 'wash_hands' | 'sweaty' | 'dirty'. */
 export function applyHygiene({ values, state, action, at }) {
   if (action === 'shower') {
     if (values.hygiene !== undefined) values.hygiene = 100;
-    if (values.bladder !== undefined) values.bladder = 100;
     if (values.mental !== undefined) values.mental = round(clamp(values.mental + 8, 0, 100), 6);
     state.soilState = 'clean';
+    state.soilSince = null;
     state.lastShowerAt = at.toISOString();
   } else if (action === 'freshen_up') {
     if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene + 10, 0, 100), 6);
-    if (state.soilState === 'dirty') state.soilState = 'clean';
+    state.soilState = 'clean';
+    state.soilSince = null;
   } else if (action === 'wash_hands') {
     if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene + 5, 0, 100), 6);
   } else if (action === 'sweaty') {
-    if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene - 18, 0, 100), 6);
-    if (state.soilState !== 'dirty') state.soilState = 'sweaty';
+    if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene - SWEAT_HYGIENE, 0, 100), 6);
+    if (state.soilState !== 'dirty') { state.soilState = 'sweaty'; state.soilSince = at.toISOString(); }
   } else if (action === 'dirty') {
-    if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene - 22, 0, 100), 6);
+    if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene - DIRT_HYGIENE, 0, 100), 6);
     state.soilState = 'dirty';
+    state.soilSince = at.toISOString();
   }
 }
 
@@ -664,7 +682,7 @@ export function applyIntimacy({ values, state, profile, kind = 'intimacy', at })
   state.refractoryUntil = new Date(at.getTime() + refHours * 3600e3).toISOString();
   if (values.energy !== undefined) values.energy = round(clamp(values.energy - 12, 0, 100), 6);
   if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene - 15, 0, 100), 6);
-  if (state.soilState !== 'dirty') state.soilState = 'sweaty';
+  if (state.soilState !== 'dirty') { state.soilState = 'sweaty'; state.soilSince = at.toISOString(); } // fresh sweat restarts the 4 h
   if (values.thirst !== undefined) values.thirst = round(clamp(values.thirst - 10, 0, 100), 6);
   if (values.mental !== undefined) values.mental = round(clamp(values.mental + 15, 0, 100), 6);
   if (values.fun !== undefined) values.fun = round(clamp(values.fun + 15, 0, 100), 6);
@@ -682,6 +700,7 @@ function activeCaffeineCrashRate(state, t, dt) {
   const crashStart = Date.parse(state.caffeineCrashAt);
   if (t + dt <= crashStart) return 0;
   const crashEnd = crashStart + 1.5 * 3600e3;
+  if (t >= crashEnd) return 0; // the crash window passed while asleep: sleep absorbed it, nothing is charged at once
   const remHours = Math.max(dt / 3600e3, (crashEnd - t) / 3600e3);
   return state.caffeineLoan / remHours;
 }
@@ -729,7 +748,14 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     }
 
     const schedAsleep = isAsleep(mid, profile, tz);
-    if (!schedAsleep && state.awakeOverride) state.awakeOverride = false;
+    // The first activation's "awake" inside the sleep window holds for 2 hours, not the whole night.
+    if (state.awakeOverride && !state.awakeOverrideUntil) state.awakeOverrideUntil = new Date(t + AWAKE_OVERRIDE_MS).toISOString();
+    if (state.awakeOverride && (!schedAsleep || t >= Date.parse(state.awakeOverrideUntil))) { state.awakeOverride = false; state.awakeOverrideUntil = null; }
+    // Sweat dries and dirt fades with nothing in the chat to clear them (the value of Hygiene stays as it is).
+    if (state.soilState && state.soilState !== 'clean') {
+      if (!state.soilSince) state.soilSince = new Date(t).toISOString();
+      if (t - Date.parse(state.soilSince) >= (SOIL_LASTS_H[state.soilState] || 4) * 3600e3) { state.soilState = 'clean'; state.soilSince = null; }
+    }
     let asleep = Boolean(state.asleep);
     if (!asleep) {
       if (schedAsleep && !state.awakeOverride) {
@@ -739,17 +765,20 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
         asleep = true;
         state.sleepSource = 'exhaustion';
         state.awakeOverride = false;
+        state.awakeOverrideUntil = null;
       }
     } else {
       const sleptMin = state.sleepSince ? (t - Date.parse(state.sleepSince)) / 60000 : 0;
       if (state.sleepSource === 'exhaustion') {
         // Fix E-1: ignore schedule wake-up until >= 3h slept AND energy >= 35
-        if (sleptMin >= 180 && (values.energy ?? 0) >= 35) {
+        if (sleptMin >= 180 && uiVal(values.energy ?? 0) >= 35) {
           if (schedAsleep) state.sleepSource = 'schedule';
           else asleep = false;
         }
       } else if (state.sleepSource === 'scene') {
-        if (!schedAsleep && (sleptMin >= 480 || (values.energy ?? 0) >= 95)) asleep = false;
+        const napOver = state.sceneWakeAt && t >= Date.parse(state.sceneWakeAt);
+        if (napOver && schedAsleep) { state.sleepSource = 'schedule'; state.sceneWakeAt = null; }
+        else if (!schedAsleep && (napOver || sleptMin >= 480 || uiVal(values.energy ?? 0) >= 95)) asleep = false;
       } else {
         asleep = schedAsleep;
       }
@@ -800,10 +829,13 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       state.sleepSince = null;
       state.sleepStartEnergy = null;
       state.sleepSource = null;
+      state.sceneWakeAt = null;
     }
     state.asleep = asleep;
 
-    const caffeineCrashRate = !asleep ? activeCaffeineCrashRate(state, t, dt) : 0;
+    // Asleep inside the crash window, sleep absorbs that share of the loan; awake, the rest is felt as Energy.
+    const crashShare = activeCaffeineCrashRate(state, t, dt);
+    const caffeineCrashRate = asleep ? 0 : crashShare;
     const inWorkSchedule = !asleep && isWorking(mid, profile, tz);
     const moment = { asleep, sleepQuality: state.sleepQuality ?? 1, values, health, phase, profile, state, at: mid, tz, inWorkSchedule, caffeineCrashRate };
 
@@ -814,8 +846,11 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     }
     Object.assign(values, next);
 
-    if (caffeineCrashRate > 0) {
-      state.caffeineLoan = Math.max(0, (state.caffeineLoan || 0) - caffeineCrashRate * hours);
+    if (state.caffeineCrashAt && t + dt >= Date.parse(state.caffeineCrashAt) + 1.5 * 3600e3 && crashShare === 0) {
+      state.caffeineLoan = 0; state.caffeineCrashAt = null;
+    }
+    if (crashShare > 0) {
+      state.caffeineLoan = Math.max(0, (state.caffeineLoan || 0) - crashShare * hours);
       if (state.caffeineLoan <= 1e-6) { state.caffeineLoan = 0; state.caffeineCrashAt = null; }
     }
 
@@ -882,6 +917,7 @@ function accident(values, state, t, events) {
   values.bladder = 100;
   if (values.hygiene !== undefined) values.hygiene = Math.min(values.hygiene, 20);
   state.soilState = 'dirty';
+  state.soilSince = new Date(t).toISOString(); // dirt from now, even if sweat was older
   state.bladderZeroSince = null;
   events.push({ need: 'bladder', at: new Date(t).toISOString(), what: 'An accident', where: 'the bladder gave out', delta: 0 });
 }

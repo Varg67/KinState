@@ -537,6 +537,8 @@ function normalizeEngineBody(raw) {
   return {
     asleep: o.asleep === true,
     awakeOverride: o.awakeOverride === true,
+    awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
+    sceneWakeAt: isoOrNull(o.sceneWakeAt),
     sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
     sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
     sleepSince: isoOrNull(o.sleepSince),
@@ -569,6 +571,7 @@ function normalizeEngineBody(raw) {
     bladderZeroSince: isoOrNull(o.bladderZeroSince),
     lastShowerAt: isoOrNull(o.lastShowerAt),
     soilState: oneOf(o.soilState, SOIL_STATES, 'clean'),
+    soilSince: isoOrNull(o.soilSince),
     boringUntil: isoOrNull(o.boringUntil),
     lowFunSince: isoOrNull(o.lowFunSince),
     funSession: sessionOrNull(o.funSession),

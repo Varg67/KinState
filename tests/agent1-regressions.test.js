@@ -239,7 +239,9 @@ test('Need 3 (Energy): exhaustion pass-out ignores schedule wake-up (no 07:00 fa
     health: null,
   });
   assert.equal(morningCrash.events.length, 1, 'wakes up once after recovering, never loops');
-  assert.ok(uiVal(morningCrash.values.energy) >= 34);
+  // Wakes when the shown value reaches 35 (10:05), then 25 minutes awake.
+  assert.equal(morningCrash.events[0].at, '2026-11-29T10:05:00.000Z');
+  assert.ok(uiVal(morningCrash.values.energy) >= 32);
 
   // (b) Awake at 06:00 with awakeOverride=true and Energy=0 -> passes out at 06:40, ignores 07:00 alarm, wakes once around 10:50
   const overridePassOut = simulate({
@@ -252,7 +254,8 @@ test('Need 3 (Energy): exhaustion pass-out ignores schedule wake-up (no 07:00 fa
     health: null,
   });
   assert.equal(overridePassOut.events.length, 1);
-  assert.ok(uiVal(overridePassOut.values.energy) >= 34);
+  // Wakes when the shown value reaches 35 (10:45), then 15 minutes awake.
+  assert.ok(uiVal(overridePassOut.values.energy) >= 32);
 
   // Bootstrap sleep.state='awake' at 03:40Z (inside 23:00..07:00 schedule) stays awake via awakeOverride instead of flipping to asleep
   const askAt = new Date('2026-11-29T03:40:00Z');
@@ -293,7 +296,7 @@ test('Need 5 (Hygiene) & Need 6 (Fun): soilState prevents 50<->49 oscillation, a
   const hState = eng({ soilState: 'sweaty' });
   applyHygiene({ values: hVals, state: hState, action: 'shower', at: new Date('2026-11-29T12:00:00Z') });
   assert.equal(hVals.hygiene, 100);
-  assert.equal(hVals.bladder, 100);
+  assert.equal(hVals.bladder, 40, 'a shower is for Hygiene: the bladder is left alone');
   assert.equal(hVals.mental, 68);
   assert.equal(hState.soilState, 'clean');
 

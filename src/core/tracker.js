@@ -17,14 +17,14 @@ const DESIRE_START = 100; // a Desire that appears later (the libido was none) s
 /** An engine record that knows nothing yet. @returns {Engine} */
 export function emptyEngine() {
   return {
-    at: null, values: {}, asleep: false, awakeOverride: false, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
+    at: null, values: {}, asleep: false, awakeOverride: false, awakeOverrideUntil: null, sceneWakeAt: null, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
     awakeSince: null, lastSleepHours: null, zeroEnergySince: null,
     lastMealAt: null, lastFood: '', mealProfile: null, mealProfileUntil: null, stuffedUntil: null, starvingSince: null,
     dailyIntake: 0, dayTrackedMin: 0, lastBalanceStep: null,
     lastDrinkAt: null, lastDrink: '', caffeineAt: null, caffeineLoan: 0, caffeineCrashAt: null, caffeineDosesSinceSleep: 0,
     alcoholAt: null, alcoholUnits: 0, alcoholPeakUnits: 0, alcoholDehydrateUntil: null, hungoverUntil: null, alcoholTold: FINE,
     dehydratedSince: null, bladderZeroSince: null,
-    lastShowerAt: null, soilState: 'clean',
+    lastShowerAt: null, soilState: 'clean', soilSince: null,
     boringUntil: null, lowFunSince: null, funSession: null,
     lastSocialAt: null, lowSocialSince: null, socialSession: null,
     inSocialSince: null, lastChatActivityAt: null, socialMode: 'none', socialTone: 'none', intimateComfort: false, lowSolitudeSince: null,
