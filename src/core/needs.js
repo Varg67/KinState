@@ -1,12 +1,13 @@
-// The eight needs, their bands and the words the screen shows (spec, sections 3 and 6). Pure: no page, no Node.
+// The ten needs, their bands and the words the screen shows. Pure: no page, no Node.
 // Every need runs from 0 to 100, and 0 is always the urgent end (Desire too: 100 is "satisfied").
 
 /**
  * @typedef {'ok'|'mild'|'moderate'|'strong'} Band
+ * @typedef {'Fine'|'Buzzed'|'Tipsy'|'Drunk'|'Very drunk'|'Hungover'} AlcoholState
  * @typedef {{ id: string, label: string, icon: string, facts: [string, string, string] }} Need
  */
 
-/** In the order the screen shows them (The Sims' order, then Desire). `facts`: what the mild, moderate and strong bands say. */
+/** In the order the screen shows them. `facts`: what the mild, moderate and strong bands say. */
 /** @type {Need[]} */
 export const NEEDS = [
   { id: 'hunger', label: 'Hunger', icon: 'hunger', facts: ['Hungry', 'Starving', 'Sick with hunger'] },
@@ -14,8 +15,10 @@ export const NEEDS = [
   { id: 'energy', label: 'Energy', icon: 'energy', facts: ['Tired', 'Exhausted', 'Falling asleep'] },
   { id: 'bladder', label: 'Bladder', icon: 'bladder', facts: ['Needs the bathroom', 'Needs to go badly', 'At the limit'] },
   { id: 'hygiene', label: 'Hygiene', icon: 'hygiene', facts: ['Needs a shower', 'Feeling dirty', 'Smelly'] },
-  { id: 'fun', label: 'Fun', icon: 'fun', facts: ['Needs a distraction', 'Long without fun', 'Days with nothing to do'] },
-  { id: 'social', label: 'Social', icon: 'social', facts: ['Wants company', 'Misses people', 'Isolated'] },
+  { id: 'fun', label: 'Fun', icon: 'fun', facts: ['Needs a distraction', "Restless, hasn't done anything fun in a while", 'Seriously bored, craving something engaging'] },
+  { id: 'social', label: 'Social', icon: 'social', facts: ['Wants company', "Misses people, hasn't had real company in a while", 'Feeling isolated'] },
+  { id: 'solitude', label: 'Solitude', icon: 'solitude', facts: ['Could use some quiet space', 'Socially drained, needs alone time', 'Overstimulated, really needs to be alone'] },
+  { id: 'mental', label: 'Mental', icon: 'mental', facts: ['Head feels a bit tired, could use a short break', 'Mentally drained, hard to concentrate', "Mentally fried, can't focus or process much right now"] },
   { id: 'desire', label: 'Desire', icon: 'desire', facts: ['Desire a bit high', 'High desire', 'Very high desire'] },
 ];
 
@@ -39,10 +42,15 @@ export function clampValue(v) {
   return Math.min(100, Math.max(0, n));
 }
 
+/** Whole-number 0–100 value, shared by the screen, bands, notes and cross-need thresholds so they never disagree. */
+export function uiVal(v) {
+  return Math.round(clampValue(v));
+}
+
 /** The band of a value: 50 and up is fine, 30 to 49 mild, 15 to 29 moderate, below 15 strong. */
 /** @returns {Band} */
 export function bandOf(value) {
-  const v = Math.round(clampValue(value));
+  const v = uiVal(value);
   if (v >= 50) return 'ok';
   if (v >= 30) return 'mild';
   if (v >= 15) return 'moderate';
@@ -68,13 +76,42 @@ export function bandWords(needId) {
  * 34 is three full squares and the fourth filled to 40%.
  */
 export function squaresOf(value) {
-  const v = Math.round(clampValue(value));
+  const v = uiVal(value);
   return { full: Math.floor(v / 10), part: v % 10 };
 }
 
-// ------------------------------------------------------------ health, cycle and mood words
+// ------------------------------------------------------------ alcohol, health, cycle and mood words
 
-export const CONDITIONS = { cold: 'A cold', flu: 'The flu', stomach: 'An upset stomach', allergy: 'An allergy attack' };
+/** Factual alcohol descriptions for the [body] note (silent when sober and not hungover). */
+export const ALCOHOL_NOTES = {
+  Buzzed: 'slightly buzzed (warm, relaxed)',
+  Tipsy: 'tipsy (lightheaded, looser focus)',
+  Drunk: 'drunk (coordination and focus are impaired)',
+  'Very drunk': 'very drunk (dizzy, sluggish, hard to keep up)',
+  Hungover: 'hungover (headache, dry mouth, sluggish after drinking last night)',
+};
+
+/**
+ * Canonical alcohol state: 'Fine' (< 0.8u and not hungover), 'Buzzed', 'Tipsy', 'Drunk', 'Very drunk', or 'Hungover'.
+ * Hangover only activates once alcoholUnits has cleared below 0.8u, so it is never simultaneous with intoxication.
+ * @returns {AlcoholState}
+ */
+export function alcoholStateOf(alcoholUnits = 0, hungover = false) {
+  const u = Number(alcoholUnits) || 0;
+  if (u >= 5.5) return 'Very drunk';
+  if (u >= 3.5) return 'Drunk';
+  if (u >= 2.0) return 'Tipsy';
+  if (u >= 0.8) return 'Buzzed';
+  return hungover ? 'Hungover' : 'Fine';
+}
+
+export const CONDITIONS = {
+  cold: 'A cold',
+  flu: 'The flu',
+  stomach: 'An upset stomach',
+  allergy: 'An allergy attack',
+  headache: 'A bad headache',
+};
 export const STAGES = { start: 'Starting', peak: 'At its peak', recovery: 'Getting better' };
 export const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '' };
 

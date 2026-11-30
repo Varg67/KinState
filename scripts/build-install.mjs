@@ -119,9 +119,9 @@ ${step.message}
 
 | No log | Significa |
 | --- | --- |
-| \`Asked your Kin: Reply with only these lines …\` | a pergunta da primeira ativação |
-| \`Asked your Kin: Reply with only these lines, no other text. Some lines of your earlier answer …\` | só as linhas que não deu para ler, perguntadas de novo |
-| \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER …\` | a leitura do mood, a cada 15 minutos |
+| \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your physical and daily state …\` | a pergunta da primeira ativação (JSON v2) |
+| \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Some keys of your earlier JSON answer …\` | só as chaves JSON que não deu para ler, perguntadas de novo |
+| \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your own mood …\` | a leitura do mood, a cada 15 minutos |
 | \`[DIRECTIVE — OUT OF CHARACTER] Your previous reply … could not be used\` | a primeira resposta veio em roleplay, e o app perguntou de novo |
 | \`Told your Kin: [body, 9:05 PM] Hunger: hungry (34) …\` | uma nota do corpo (\`--key body --ttl 3\`) |
 | \`Told your Kin: [cycle] PMS (day 25 of 28).\` | uma nota do ciclo (\`--key cycle --ttl 24\`) |

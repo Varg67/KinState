@@ -2,41 +2,32 @@
 // (the action update_status). It never spawns anything and imports nothing from Node: the `kin` functions, the clock
 // and the log are given to it, so the same code runs inside Kindroid (main.js + run/kin.js), in the dev harness and in
 // the tests.
-//
-//   new ──(start: the first question)──> bootstrap ──(lines asked again, once)──> bootstrap ──(track)──> tracking
-//                                                                                                        │
-//          every 15 minutes, and Update status:  needs moved on ─> notes to the Kin ─> mood read  <─────┘
-//
-// Files (src/core/state.js): settings.json is the screen's, status.json is the run's. The run reads both, changes
-// only its Kin's entry, re-reads status.json just before each write, and never writes over a file it could not read.
-// What the run ends with (kin end) is a short status in fixed words: never the Kin's mood, body or words.
 import { ACTION, OPS, SETTINGS_FILE, STATUS_FILE, APP_VERSION, CHECK_EVERY_MIN } from '../src/core/constants.js';
 import { normalizeSettings, normalizeStatus, normalizeEntry, profileOf, oneLine } from '../src/core/state.js';
 import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
 import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildMoodQuestion, buildCorrection } from '../src/core/prompts.js';
-import { readAnswer } from '../src/core/bootstrap.js';
+import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readMood } from '../src/core/mood.js';
 import { bodyNote, cycleNote, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS } from '../src/core/notes.js';
-import { advance, askedNeeds, bootstrapRecord, waitingLines, startTracking } from '../src/core/tracker.js';
+import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking } from '../src/core/tracker.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
-const RETRY_AFTER_MS = 3000; // a fast Kindroid failure (a 502, a dropped connection) is tried once more
-const ASK_TIMEOUT_MS = 90000; // one question to the Kin never waits longer than this
-const RUN_BUDGET_MS = 100000; // the whole run fits well inside kin.json's 2 minutes (main.js stops it at 110 s)
-const RESERVE_MS = 10000; // kept at the end of the budget for saving status.json and kin end
-const MIN_ASK_MS = 15000; // a question with less time than this left waits for the next start
-const TELL_TIMEOUT_MS = 15000; // a note to the Kin waits no longer than this, and only with this much time left
+const RETRY_AFTER_MS = 3000;
+const ASK_TIMEOUT_MS = 90000;
+const RUN_BUDGET_MS = 100000;
+const RESERVE_MS = 10000;
+const MIN_ASK_MS = 15000;
+const TELL_TIMEOUT_MS = 15000;
 
 /**
- * The `kin` command as functions: run/kin.js inside Kindroid, a stand-in in the dev harness and the tests.
  * @typedef {object} KinApi
  * @property {(prompt: string, options: { kin?: string, timeoutMs?: number }) => Promise<string>} ask
  * @property {(fact: string, options: { kin?: string, key?: string, ttl?: number, timeoutMs?: number }) => Promise<void>} tell
- * @property {(path: string) => Promise<string|null>} get a file of the program's folder, or null when there is none yet
+ * @property {(path: string) => Promise<string|null>} get
  * @property {(path: string, text: string) => Promise<void>} put
- * @property {() => Promise<Who[]>} kins the Kins attached to the program
+ * @property {() => Promise<Who[]>} kins
  * @typedef {{ id: string, name: string }} Who
- * @typedef {{ ok: boolean, message: string }} Result  what the run ends with (kin end [--failed] message)
+ * @typedef {{ ok: boolean, message: string }} Result
  * @typedef {{ ok: true, text: string } | { ok: false, kind: string, error: string }} Asked
  * @typedef {{ kin: KinApi, clock: () => Date, log: (line: string) => void, settings: import('../src/core/state.js').Settings,
  *   tz: string, retryAfterMs: number, deadline: number, priority: boolean, revs: Object<string, number> }} Ctx
@@ -53,9 +44,7 @@ const failed = (message) => ({ ok: false, message: oneLine(message, 300) });
 class SaveError extends Error {}
 
 /**
- * One run. `event` is the JSON Kindroid sends on stdin: {"trigger":"schedule"} or
- * {"trigger":"action","action":"update_status","input":{"kin":"<id>","op":"read"|"start"|"track"}}.
- * Returns { ok, message }: the caller ends the run with `kin end [--failed] message`.
+ * One run. `event` is the JSON Kindroid sends on stdin.
  * @param {{ event: any, kin: KinApi, clock?: () => Date, log?: (line: string) => void, retryAfterMs?: number, budgetMs?: number }} run
  * @returns {Promise<Result>}
  */
@@ -76,7 +65,6 @@ export async function runProgram({ event, kin, clock = () => new Date(), log = (
   }
 }
 
-/** One of the program's files, normalized; { ok: false } when it exists but could not be read. */
 async function readFile(kin, path, normalize) {
   try {
     return { ok: true, value: normalize(await kin.get(path)) };
@@ -87,7 +75,6 @@ async function readFile(kin, path, normalize) {
 
 // ---------------------------------------------------------------- triggers
 
-/** The 15-minute start: the selected Kin only (each start asks it once, and asking costs credits). */
 async function scheduled(ctx, status) {
   const id = ctx.settings.kinId;
   if (!id) return ok('No Kin is selected.');
@@ -99,7 +86,6 @@ async function scheduled(ctx, status) {
   return entry.phase === 'bootstrap' ? askAgain(ctx, who.kin, entry) : check(ctx, who.kin, entry);
 }
 
-/** The screen's action: read now, ask the first question, or start tracking. */
 async function onAction(ctx, status, event) {
   const input = event.input && typeof event.input === 'object' ? event.input : {};
   const id = typeof input.kin === 'string' ? input.kin : '';
@@ -118,7 +104,6 @@ async function onAction(ctx, status, event) {
   return failed(entry.phase === 'bootstrap' ? 'Waiting for Start tracking.' : 'Ask the first question first.');
 }
 
-/** The Kin, if it is attached to the program (a Kin that was detached is never asked anything). */
 async function attachedKin(ctx, id, entry) {
   let kins;
   try { kins = await ctx.kin.kins(); } catch (e) {
@@ -133,21 +118,18 @@ async function attachedKin(ctx, id, entry) {
 
 // ---------------------------------------------------------------- steps
 
-/** Every check (15 minutes, or Update status): the needs moved on to now, the notes to the Kin, the mood. */
 async function check(ctx, who, entry) {
   const now = ctx.clock();
   const moved = advance({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now });
   return tellAndRead(ctx, who, moved, entry, now);
 }
 
-/** Start tracking: the first-activation answers become the needs, then the first check. */
 async function track(ctx, who, entry) {
   const now = ctx.clock();
   const started = startTracking({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now });
   return tellAndRead(ctx, who, started, entry, now);
 }
 
-/** Saves the needs at once (a later failure keeps them), tells what changed, reads the mood, saves again. */
 async function tellAndRead(ctx, who, moved, base, now) {
   const saved = await save(ctx, who.id, moved, base);
   if (!saved) return ok('Another update of this Kin was saved meanwhile.');
@@ -159,28 +141,43 @@ async function tellAndRead(ctx, who, moved, base, now) {
 }
 
 /**
- * The notes of this check (src/core/notes.js), told if the person allows it (settings.tellBody, read again just
- * before telling). A failure or a lack of time is not an error: what was not told is told at the next check.
+ * Sends body and cycle notes if allowed (`settings.tellBody`).
  * @param {Ctx} ctx @param {Who} who @param {Entry} entry @param {Date} now
  * @returns {Promise<Entry>}
  */
 async function tellNotes(ctx, who, entry, now) {
   const engine = /** @type {import('../src/core/state.js').Engine} */ (entry.engine);
-  const body = bodyNote({ needs: entry.needs, note: engine.bodyNote, bladderToldAt: engine.bladderToldAt, now, tz: ctx.tz });
+  const body = bodyNote({ needs: entry.needs, note: engine.bodyNote, bladderToldAt: engine.bladderToldAt, engine, now, tz: ctx.tz });
   const cycle = cycleNote({ cycle: entry.cycle, note: engine.cycleNote, now });
   if (!body && !cycle) return entry;
   const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
-  if (!settings.ok || !settings.value.tellBody) return entry; // not allowed now: nothing told, nothing counted
+  if (!settings.ok || !settings.value.tellBody) return entry;
   let e = entry;
   if (body && await tell(ctx, who, body.text, BODY_KEY, BODY_TTL_HOURS)) {
     const needs = { ...e.needs };
     for (const id of body.changed) {
-      needs[id] = { ...needs[id], told: { text: toldFact(id, needs[id].value), at: now.toISOString() },
-        updatesToday: needs[id].updatesToday + (body.causes.includes(id) ? 1 : 0) };
+      const fact = body.toldFacts && body.toldFacts[id] ? body.toldFacts[id] : toldFact(id, needs[id].value, engine, now);
+      const nextRank = body.nextRanks && id in body.nextRanks ? body.nextRanks[id] : needs[id].lastChargedRank;
+      needs[id] = {
+        ...needs[id],
+        told: { text: fact, at: now.toISOString() },
+        updatesToday: needs[id].updatesToday + (body.causes.includes(id) ? 1 : 0),
+        lastChargedRank: nextRank,
+      };
     }
-    const bladderTold = body.changed.includes('bladder') && toldFact('bladder', needs.bladder.value) !== FINE;
-    e = { ...e, needs, tellsToday: e.tellsToday + 1,
-      engine: { ...engine, bodyNote: { text: body.text, at: now.toISOString() }, bladderToldAt: bladderTold ? now.toISOString() : engine.bladderToldAt } };
+    const bladderFact = body.toldFacts && body.toldFacts.bladder ? body.toldFacts.bladder : toldFact('bladder', needs.bladder ? needs.bladder.value : 100, engine, now);
+    const bladderTold = body.changed.includes('bladder') && bladderFact !== FINE;
+    e = {
+      ...e,
+      needs,
+      tellsToday: e.tellsToday + 1,
+      engine: {
+        ...engine,
+        bodyNote: { text: body.text, at: now.toISOString() },
+        bladderToldAt: bladderTold ? now.toISOString() : engine.bladderToldAt,
+        alcoholTold: body.alcoholTold || engine.alcoholTold,
+      },
+    };
   }
   if (cycle && await tell(ctx, who, cycle.text, CYCLE_KEY, CYCLE_TTL_HOURS)) {
     e = { ...e, tellsToday: e.tellsToday + 1, engine: { .../** @type {any} */ (e.engine), cycleNote: { phase: cycle.phase, at: now.toISOString() } } };
@@ -188,7 +185,6 @@ async function tellNotes(ctx, who, entry, now) {
   return e;
 }
 
-/** One note to the Kin; false when it could not go (no time left, or Kindroid refused it). */
 async function tell(ctx, who, text, key, ttl) {
   if (ctx.deadline - Date.now() < RESERVE_MS + TELL_TIMEOUT_MS) { ctx.log(`no time left to tell the ${key} note: at the next check`); return false; }
   try {
@@ -201,11 +197,6 @@ async function tell(ctx, who, text, key, ttl) {
   }
 }
 
-/**
- * Reads the mood (spec, section 10): shown to the person, never told back to the Kin. A Kin that cannot be asked or
- * read now keeps its last mood; the problem is shown on the screen until the next check.
- * @returns {Promise<{ entry: Entry, result: Result }>}
- */
 async function readMoodOf(ctx, who, entry) {
   const reply = await askAndRead(ctx, who, buildMoodQuestion(who.name), readMood);
   if (reply.ok) {
@@ -217,13 +208,17 @@ async function readMoodOf(ctx, who, entry) {
   return { entry: { ...entry, error: problem }, result: failed(reply.kind === ERROR.ANSWER ? 'The needs were updated, but the mood could not be read.' : problem) };
 }
 
-/** The first activation's question (the screen's Ask). Lines that cannot be read are asked again at once, if there is time. */
+/** First activation (Template 1 JSON v2). Any missing/invalid keys are asked again once right away. */
 async function firstQuestion(ctx, who, entry) {
-  const asked = askedNeeds(profileOf(ctx.settings, who.id));
-  const reply = await askAndRead(ctx, who, buildBootstrapQuestion({ needs: asked }), (text) => {
-    const facts = readAnswer(text, { needs: asked });
-    return Object.keys(facts).length ? { ok: true, facts } : { ok: false, error: 'Not one line of the answer could be read.' };
-  });
+  const profile = profileOf(ctx.settings, who.id);
+  const keys = askedKeys(profile);
+  const allergies = Boolean(profile.allergies);
+  const reply = await askAndRead(
+    ctx,
+    who,
+    buildBootstrapQuestion({ name: who.name, keys, allergies }),
+    (text) => readBootstrap(text, { keys, allergies }),
+  );
   if (!reply.ok) {
     if (reply.kind === ERROR.TIME) return failed('Kindroid was too slow this time. Ask again in a moment.');
     const problem = reply.kind === ERROR.ANSWER ? `${who.name}’s answer couldn’t be read. Ask again.` : kindroidProblem(reply);
@@ -231,20 +226,22 @@ async function firstQuestion(ctx, who, entry) {
     return failed(problem);
   }
   const at = ctx.clock();
-  const waiting = asked.filter((id) => !reply.value.facts[id]);
+  const waiting = keys.filter((k) => reply.value.facts[k] === undefined);
   const fresh = normalizeEntry({ name: who.name, phase: 'bootstrap', lastReadAt: at.toISOString(), mood: entry.mood, rev: entry.rev });
-  const saved = await save(ctx, who.id, { ...fresh, bootstrap: bootstrapRecord({ facts: reply.value.facts, at, asked, waiting }) }, entry);
+  const saved = await save(ctx, who.id, { ...fresh, bootstrap: bootstrapRecord({ facts: reply.value.facts, at, profile, waiting }) }, entry);
   if (!saved) return ok('Another update of this Kin was saved meanwhile.');
   if (waiting.length) return askAgain(ctx, who, saved);
-  return ok(`All ${asked.length} answers read.`);
+  return ok(`All ${saved.bootstrap ? saved.bootstrap.answers.length : keys.length} answers read.`);
 }
 
-/** The lines that could not be read, asked again once, alone. Still unreadable: they start at 70. */
+/** Missing or invalid JSON keys asked again once, alone. Still unreadable: needs fall back to 70 (health to healthy). */
 async function askAgain(ctx, who, entry) {
   const b = /** @type {import('../src/core/state.js').Bootstrap} */ (entry.bootstrap);
+  const profile = profileOf(ctx.settings, who.id);
+  const allergies = Boolean(profile.allergies);
   const waiting = waitingLines(entry);
   const at = new Date(b.at || ctx.clock().toISOString());
-  const reply = await ask(ctx, who, buildBootstrapQuestion({ needs: waiting, again: true }));
+  const reply = await ask(ctx, who, buildBootstrapQuestion({ name: who.name, keys: waiting, allergies, again: true }));
   if (!reply.ok && reply.kind === ERROR.TIME) return ok('The lines asked again wait for the next check.');
   if (!reply.ok) {
     const problem = kindroidProblem(reply);
@@ -252,29 +249,26 @@ async function askAgain(ctx, who, entry) {
     return failed(problem);
   }
   const shiftH = Math.max(0, (ctx.clock().getTime() - at.getTime()) / 3600e3);
-  const facts = { ...b.facts, ...readAnswer(reply.text, { needs: waiting, shiftH }) };
-  const asked = b.answers.filter((a) => a.asked).map((a) => a.need);
-  const saved = await save(ctx, who.id, { ...entry, error: null, lastReadAt: ctx.clock().toISOString(), bootstrap: bootstrapRecord({ facts, at, asked, waiting: [] }) }, entry);
+  const facts = { ...b.facts, ...readAnswer(reply.text, { keys: waiting, allergies, shiftH }) };
+  const saved = await save(ctx, who.id, {
+    ...entry,
+    error: null,
+    lastReadAt: ctx.clock().toISOString(),
+    bootstrap: bootstrapRecord({ facts, at, profile, waiting: [] }),
+  }, entry);
   if (!saved) return ok('Another update of this Kin was saved meanwhile.');
-  const still = waiting.filter((id) => !facts[id]).length;
+  const still = saved.bootstrap ? saved.bootstrap.answers.filter((a) => a.answer === 'Couldn’t read the answer').length : 0;
   return ok(still ? `${still} line${still > 1 ? 's' : ''} still could not be read and start at 70.` : 'The lines asked again were read.');
 }
 
 // ---------------------------------------------------------------- asking
 
-/** In plain words, for the screen: what Kindroid did. Fixed words only. */
 function kindroidProblem(reply) {
   if (reply.kind === ERROR.MAINTENANCE) return 'Kindroid is under maintenance. KinState tries again at the next check.';
   if (reply.kind === ERROR.INPUT) return 'The question to the Kin was too long.';
   return `Kindroid didn’t answer (${reply.error}). KinState tries again at the next check, in ${CHECK_EVERY_MIN} minutes.`;
 }
 
-/**
- * Asks the Kin within the run's time budget; a fast Kindroid failure (not maintenance) is tried once more if there
- * is time. From Clotheskin.
- * @param {Ctx} ctx @param {Who} who @param {string} prompt
- * @returns {Promise<Asked>}
- */
 async function ask(ctx, who, prompt) {
   if (prompt.length > KIN_ASK_LIMIT) return { ok: false, kind: ERROR.INPUT, error: 'The question to the Kin is too long.' };
   for (let attempt = 1; ; attempt += 1) {
@@ -297,9 +291,6 @@ async function ask(ctx, who, prompt) {
 }
 
 /**
- * Asks, then reads the answer with `read`. An answer that cannot be read at all (roleplay, narration) is asked once
- * more in the same run, after a short out-of-character correction, if there is time (Clotheskin: a roleplay model
- * often gets it right the second time).
  * @template T
  * @param {Ctx} ctx @param {Who} who @param {string} prompt
  * @param {(text: string) => ({ ok: true } & T) | { ok: false, error: string }} read
@@ -319,13 +310,6 @@ async function askAndRead(ctx, who, prompt, read) {
 
 // ---------------------------------------------------------------- saving
 
-/**
- * Writes one Kin's entry on top of a fresh copy of status.json. If another run saved this Kin since this run read it,
- * the person's own action (Update status, Ask, Start tracking) wins and a 15-minute start gives way (returns null).
- * A failed save throws a SaveError: the run then ends with --failed instead of claiming a result that was not kept.
- * @param {Ctx} ctx @param {string} id @param {Entry} entry @param {Entry} base the entry this step started from
- * @returns {Promise<Entry|null>}
- */
 async function save(ctx, id, entry, base) {
   let fresh;
   try { fresh = normalizeStatus(await ctx.kin.get(STATUS_FILE)); } catch (e) { throw new SaveError(`status.json could not be read before saving, so nothing was saved: ${serviceProblem(e)}.`); }
@@ -334,7 +318,7 @@ async function save(ctx, id, entry, base) {
   if (current && current.rev !== startRev && !ctx.priority) { ctx.log('another run saved this Kin meanwhile: this run gives way'); return null; }
   const next = normalizeEntry({ ...entry, rev: (current ? current.rev : 0) + 1 });
   fresh.kins[id] = next;
-  fresh.runVersion = APP_VERSION; // the screen notices a run from another update
+  fresh.runVersion = APP_VERSION;
   try { await ctx.kin.put(STATUS_FILE, JSON.stringify(fresh)); } catch (e) { throw new SaveError(`status.json could not be saved: ${serviceProblem(e)}.`); }
   ctx.revs[id] = next.rev;
   return next;

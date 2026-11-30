@@ -1,9 +1,7 @@
 // Scenes for the dev harness (npm start): where to start. "Just attached" is the real beginning: from there the real
 // run (run/program.js) asks, reads and tracks. The other scenes are files as the run would have written them, to see
-// every state of the screen at once; each builds the two files and the attached Kins for a given "now", so relative
-// times ("40 minutes ago") always read right. The numbers of the rough day are the canvas's and the spec's.
+// every state of the screen at once; each builds the two files and the attached Kins for a given "now".
 import { APP_VERSION } from '../src/core/constants.js';
-import { ASKED_NEEDS } from '../src/core/prompts.js';
 import { bootstrapRecord } from '../src/core/tracker.js';
 
 const MIN = 60000;
@@ -19,7 +17,7 @@ function clockFor(now) {
 
 const need = (value, rate, factors, extra = {}) => ({
   value, rate, factors: factors.map(([label, v]) => ({ label, value: v })),
-  next: null, recent: [], told: null, updatesToday: 0, updatesMax: null, ...extra,
+  next: null, recent: [], told: null, updatesToday: 0, updatesMax: null, lastChargedRank: 0, ...extra,
 });
 
 /** Bianca's rough day: a cold, PMS, a late lunch, a skipped bathroom while chatting with you. */
@@ -39,45 +37,53 @@ function roughDay(now) {
           { at: t.ago(95), what: 'A cookie · snack', where: 'in the chat', delta: 20 },
           { at: t.ago(425), what: 'Pasta with chicken · normal', where: 'while you were away', delta: 60 },
         ],
-        told: { text: 'Hungry', at: t.ago(65) }, updatesToday: 2, updatesMax: 12,
+        told: { text: 'Hungry', at: t.ago(65) }, updatesToday: 2, updatesMax: 12, lastChargedRank: 1,
       }),
-      thirst: need(38, 9, [['Base rate', '9 / h'], ['Awake (asleep × 0.33)', '× 1'], ['Now', '9 / h']], {
-        next: { text: 'Very thirsty', at: t.ahead(55) },
-        recent: [{ at: t.ago(425), what: 'Iced coffee · a glass, caffeinated', where: 'while you were away', delta: 24 }],
-        told: { text: 'Thirsty', at: t.ago(35) }, updatesToday: 1, updatesMax: 15,
+      thirst: need(38, 7, [['Base rate', '7 / h'], ['Awake (asleep × 0.33)', '× 1'], ['Now', '7 / h']], {
+        next: { text: 'Very thirsty', at: t.ahead(70) },
+        recent: [{ at: t.ago(425), what: 'Iced coffee · glass, caffeinated', where: 'while you were away', delta: 24 }],
+        told: { text: 'Thirsty', at: t.ago(35) }, updatesToday: 1, updatesMax: 15, lastChargedRank: 1,
       }),
-      energy: need(27, 6.5, [['Base rate', '5 / h'], ['A cold', '× 1.3'], ['Now', '6.5 / h']], {
+      energy: need(27, 6.5, [['Base rate', '5 / h'], ['A cold', '× 1.3'], ['Awake', '× 1'], ['Now', '6.5 / h']], {
         next: { text: 'Falling asleep', at: t.ahead(110) },
         recent: [
           { at: t.ago(425), what: 'Iced coffee', where: 'while you were away', delta: 10 },
-          { at: t.ago(695), what: 'Slept 9 h · restless (a cold)', where: 'while you were away', delta: 72 },
+          { at: t.ago(695), what: 'Slept 9 h · restless', where: 'while you were away', delta: 72 },
         ],
-        told: { text: 'Exhausted', at: t.ago(35) }, updatesToday: 3, updatesMax: 8,
+        told: { text: 'Exhausted', at: t.ago(35) }, updatesToday: 3, updatesMax: 8, lastChargedRank: 2,
       }),
-      bladder: need(12, 15, [['Base rate', '15 / h'], ['Awake (asleep × 0.3)', '× 1'], ['Now', '15 / h']], {
+      bladder: need(12, 12, [['Base rate', '12 / h'], ['Awake (asleep × 0.3)', '× 1'], ['Now', '12 / h']], {
         recent: [{ at: t.ago(350), what: 'Went to the bathroom', where: 'while you were away', delta: 0 }],
-        told: { text: 'At the limit', at: t.ago(5) }, updatesToday: 2, updatesMax: 6,
+        told: { text: 'At the limit', at: t.ago(5) }, updatesToday: 2, updatesMax: 6, lastChargedRank: 3,
       }),
-      hygiene: need(67, 3, [['Base rate', '3 / h'], ['Now', '3 / h']], {
+      hygiene: need(67, 3, [['Base rate', '3 / h'], ['Awake (asleep × 0.5)', '× 1'], ['Now', '3 / h']], {
         next: { text: 'Needs a shower', at: t.ahead(340) },
         recent: [{ at: t.ago(665), what: 'Shower', where: 'while you were away', delta: 0 }],
         updatesMax: 4,
       }),
-      fun: need(50, 5.2, [['Base rate', '4 / h'], ['A cold', '× 1.3'], ['Now', '5.2 / h']], {
-        next: { text: 'Needs a distraction', at: t.ahead(12) },
-        recent: [{ at: t.ago(635), what: 'Painted for 2 h · her hobby', where: 'while you were away', delta: 60 }],
+      fun: need(50, 4, [['Base rate', '4 / h'], ['Awake (paused asleep)', '× 1'], ['Now', '4 / h']], {
+        next: { text: 'Needs a distraction', at: t.ahead(15) },
+        recent: [{ at: t.ago(635), what: 'Painted for 2 h', where: 'while you were away', delta: 60 }],
         updatesMax: 4,
       }),
-      social: need(81, 4, [['Base rate', '4 / h'], ['Neutral personality', '× 1'], ['Now', '4 / h']], {
+      social: need(81, 0, [['Base rate', '4 / h'], ['Interacting', 'paused'], ['Now', '0 / h']], {
         next: { text: 'Wants company', at: t.ahead(470) },
         recent: [
-          { at: t.ago(10), what: 'Talking with you', where: 'in the chat', delta: 9 },
+          { at: t.ago(10), what: 'Talking with you', where: 'in the chat', delta: 10 },
           { at: t.ago(305), what: 'Video call with her sister · 1 h', where: 'while you were away', delta: 20 },
         ],
         updatesMax: 6,
       }),
-      desire: need(65, 3, [['Base rate (medium libido)', '3 / h'], ['Now', '3 / h']], {
-        next: { text: 'Desire a bit high', at: t.ahead(310) }, updatesMax: 4,
+      solitude: need(64, 3.2, [['Interacting', '8 / h'], ['By text', '× 0.4'], ['Now', '3.2 / h']], {
+        next: { text: 'Could use some quiet space', at: t.ahead(620) },
+        updatesMax: 4,
+      }),
+      mental: need(42, 6.3, [['Base rate', '3.5 / h'], ['Bodily strain', '× 1.8'], ['Now', '6.3 / h']], {
+        next: { text: 'Mentally drained, hard to concentrate', at: t.ahead(120) },
+        told: { text: 'Head feels a bit tired, could use a short break', at: t.ago(25) }, updatesToday: 1, updatesMax: 4, lastChargedRank: 1,
+      }),
+      desire: need(65, 0.1, [['Base rate (medium libido)', '3 / h'], ['Age 28', '× 1.15'], ['Energy below 30', '× 0.5'], ['A cold', '× 0.3'], ['Bladder below 15', '× 0.2'], ['Awake (paused asleep)', '× 1'], ['Now', '0.1 / h']], {
+        next: { text: 'Desire a bit high', at: t.ahead(900) }, updatesMax: 4,
       }),
     },
     health: { condition: 'cold', day: 2, days: 4, stage: 'peak' },
@@ -89,7 +95,7 @@ function roughDay(now) {
         { at: t.ago(1235), kind: 'sleep', what: 'Went to sleep', note: '9 h, restless because of the cold' },
         { at: t.ago(695), kind: 'wake', what: 'Woke up', note: 'Energy 92' },
         { at: t.ago(665), kind: 'shower', what: 'Took a shower' },
-        { at: t.ago(635), until: t.ago(515), kind: 'hobby', what: 'Painted for 2 hours', note: 'Her hobby' },
+        { at: t.ago(635), until: t.ago(515), kind: 'leisure', what: 'Painted for 2 hours', note: 'Quiet time at home' },
         { at: t.ago(425), kind: 'meal', what: 'Late lunch and an iced coffee', note: 'A normal meal, a glass' },
         { at: t.ago(350), kind: 'bathroom', what: 'Bathroom' },
         { at: t.ago(305), until: t.ago(245), kind: 'social', what: 'Video call with her sister', note: 'About an hour' },
@@ -103,7 +109,7 @@ function roughDay(now) {
 /** Theo's quiet day: everything fine, no libido (Desire is off), a content mood about nothing in particular. */
 function quietDay(now) {
   const t = clockFor(now);
-  const plain = (value, rate, next, at) => need(value, rate, [['Base rate', `${rate} / h`], ['Now', `${rate} / h`]], { next: { text: next, at: t.ahead(at) }, updatesMax: 8 });
+  const plain = (value, rate, next, at) => need(value, rate, [['Base rate', `${rate} / h`], ['Now', `${rate} / h`]], { next: next ? { text: next, at: t.ahead(at) } : null, updatesMax: 8 });
   return {
     name: 'Theo',
     phase: 'tracking',
@@ -112,33 +118,43 @@ function quietDay(now) {
     inChatSince: t.ago(30),
     tellsToday: 0,
     needs: {
-      hunger: plain(78, 10, 'Hungry', 170), thirst: plain(70, 9, 'Thirsty', 135), energy: plain(85, 5, 'Tired', 425),
-      bladder: plain(64, 15, 'Needs the bathroom', 58), hygiene: plain(90, 3, 'Needs a shower', 810), fun: plain(72, 4, 'Needs a distraction', 340),
+      hunger: plain(78, 10, 'Hungry', 170),
+      thirst: plain(70, 7, 'Thirsty', 175),
+      energy: plain(85, 5, 'Tired', 425),
+      bladder: plain(64, 12, 'Needs the bathroom', 72),
+      hygiene: plain(90, 3, 'Needs a shower', 810),
+      fun: plain(72, 4, 'Needs a distraction', 340),
       social: plain(88, 4, 'Wants company', 580),
+      solitude: need(92, 0, [['Alone: quiet recovery', '+12 / h'], ['Now', '+12 / h']], { updatesMax: 4 }),
+      mental: plain(84, 3.5, 'Head feels a bit tired, could use a short break', 580),
     },
     mood: { mood: 'content', intensity: 3, about: 'nothing in particular', cause: 'a slow Sunday with coffee', at: t.ago(12) },
   };
 }
 
-/** The first activation of Bianca, read by the real reader: six answers read, Desire being asked again, Fun not asked. */
+/** The first activation of Bianca: JSON v2 facts read, Desire being asked again. */
 function firstActivation(now) {
   const facts = {
-    hunger: { food: 'pasta with chicken', hoursAgo: 3, portion: 'normal' },
-    thirst: { drink: 'iced coffee', hoursAgo: 1, amount: 'glass', type: 'caffeinated' },
-    energy: { slept: 6, endedAgo: 4, still: false, quality: 'okay', naps: 0 },
-    bladder: { hoursAgo: 1.5 },
-    hygiene: { hoursAgo: 26, since: 'ordinary' },
-    social: { hoursAgo: 5, spent: 'long' },
+    full_meal: { h: 3, portion: 'normal' },
+    food: { name: 'pasta with chicken', h: 3, portion: 'normal', profile: 'balanced' },
+    drink: { name: 'iced coffee', h: 1, amount: 'glass', type: 'caffeinated', alcohol: 'none' },
+    sleep: { state: 'awake', slept_h: 6, ended_h: 4, quality: 'okay', naps_h: 0 },
+    bathroom_h: 1.5,
+    hygiene: { shower_h: 26, since: 'ordinary' },
+    social: { state: 'alone', h: 1, mode: 'none', tone: 'none' },
+    fun: 'okay',
+    mental: 'fresh',
+    health: 'healthy',
   };
   const at = new Date(now);
-  return { name: 'Bianca', phase: 'bootstrap', lastReadAt: at.toISOString(), bootstrap: bootstrapRecord({ facts, at, asked: ASKED_NEEDS, waiting: ['desire'] }) };
+  return { name: 'Bianca', phase: 'bootstrap', lastReadAt: at.toISOString(), bootstrap: bootstrapRecord({ facts, at, profile: biancaProfile(now), waiting: ['desire'] }) };
 }
 
 const bianca = { id: 'kin-bianca', name: 'Bianca' };
 const theo = { id: 'kin-theo', name: 'Theo' };
 
 const biancaProfile = (now) => ({
-  hobbies: ['Painting', 'Reading'], allergies: 'Cats', cycle: true, cycleLength: 28,
+  age: 28, allergies: 'Cats', cycle: true, cycleLength: 28,
   lastPeriod: clockFor(now).day(24), relation: 'partner', libido: 'medium',
 });
 
@@ -184,18 +200,21 @@ export const SCENES = [
   },
 ];
 
-
-/** What the stand-in Kin answers at first (editable in the harness): Bianca's lines, one of them unreadable. */
+/** What the stand-in Kin answers at first (editable in the harness): Bianca's JSON v2, with desire invalid so retry shows. */
 export const ANSWERS = {
-  bootstrap: [
-    'Last food eaten: pasta with chicken | Hours ago: 3 | Portion: normal',
-    'Last drink: iced coffee | Hours ago: 1 | Amount consumed: glass | Type: caffeinated',
-    'Main sleep: 6 h | Main sleep ended: 4 h ago | Sleep quality: okay | Naps since: 0 h total',
-    'Last bathroom: 1.5 hours ago',
-    'Last shower: 26 hours ago | Since then: ordinary activity',
-    'Last social interaction with someone other than the user: 5 hours ago | Time spent: long',
-    'Current sexual desire: depends on the day, honestly',
-  ].join('\n'),
-  again: 'Current sexual desire: low',
+  bootstrap: JSON.stringify({
+    full_meal: { h: 3, portion: 'normal' },
+    food: { name: 'pasta with chicken', h: 3, portion: 'normal', profile: 'balanced' },
+    drink: { name: 'iced coffee', h: 1, amount: 'glass', type: 'caffeinated', alcohol: 'none' },
+    sleep: { state: 'awake', slept_h: 6, ended_h: 4, quality: 'okay', naps_h: 0 },
+    bathroom_h: 1.5,
+    hygiene: { shower_h: 26, since: 'ordinary' },
+    social: { state: 'alone', h: 1, mode: 'none', tone: 'none' },
+    fun: 'okay',
+    mental: 'fresh',
+    desire: 'depends on the day',
+    health: 'healthy',
+  }),
+  again: '{"desire":"low"}',
   mood: '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again"}',
 };

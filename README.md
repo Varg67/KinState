@@ -1,8 +1,8 @@
 # KinState
 
-A Kindroid app that keeps a Kin's body over real time: eight needs (hunger, thirst, energy, bladder, hygiene, fun,
-social and desire) and a menstrual cycle, told to the Kin as plain facts when they change, and the Kin's mood, read
-from the Kin and shown to you as a mirror, never told back to it.
+A Kindroid app that keeps a Kin's body over real time: ten needs (hunger, thirst, energy, bladder, hygiene, fun,
+social, solitude, mental and desire) and a menstrual cycle, told to the Kin as plain facts when they change, and the
+Kin's mood, read from the Kin and shown to you as a mirror, never told back to it.
 
 Based on The Sims 4 and some of its mods, and built on the structure and look of
 [Clotheskin](https://github.com/Varg67/Clotheskin).
@@ -27,8 +27,8 @@ pass. Other scenes show ready-made states (a rough day, a quiet day, no Kin atta
 
 Kindroid starts `node main.js` every 15 minutes and when the screen uses the action `update_status`:
 
-- `op: "start"` asks the first-activation question (one line per need) and reads it; a line that cannot be read is
-  asked again, alone, once;
+- `op: "start"` asks the first-activation question (minified JSON v2) and validates each key independently; any missing
+  or invalid key is asked again, alone, once;
 - `op: "track"` turns the answers into the needs;
 - every 15 minutes, and `op: "read"`: the engine moves the needs on to now (5-minute steps, asleep or awake), tells the
   Kin what changed (`kin tell --key body`, `--key cycle`), and reads its mood (`kin ask`).

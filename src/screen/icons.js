@@ -8,6 +8,8 @@ const P = {
   hygiene: '<circle cx="8.5" cy="14.5" r="4.5"/><circle cx="16.5" cy="8" r="3"/><circle cx="17" cy="17.5" r="2"/>',
   fun: '<path d="M7 8h10a4 4 0 0 1 4 4v1.5a3.5 3.5 0 0 1-6.3 2.1L14 15h-4l-.7.6A3.5 3.5 0 0 1 3 13.5V12a4 4 0 0 1 4-4z"/><path d="M7.5 10.5v3M6 12h3"/><path d="M15.5 11h.01M17.5 13h.01"/>',
   social: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3 20c0-3.3 2.7-5.2 6-5.2s6 1.9 6 5.2"/><path d="M16 5.6a3.2 3.2 0 0 1 0 5.8M18 14.8c1.8.7 3 2.2 3 4.7"/>',
+  solitude: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="9.5" r="2.4"/><path d="M8.2 17.2c0-2.1 1.7-3.5 3.8-3.5s3.8 1.4 3.8 3.5"/>',
+  mental: '<path d="M9.5 4.5a3.5 3.5 0 0 0-3.4 4.3A3.5 3.5 0 0 0 5 15a3.5 3.5 0 0 0 4.5 3.3V20h5v-1.7A3.5 3.5 0 0 0 19 15a3.5 3.5 0 0 0-1.1-6.2 3.5 3.5 0 0 0-3.4-4.3 3.2 3.2 0 0 0-5 0z"/><path d="M12 4.8v13.5"/>',
   desire: '<path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.5-5.4 3.6-8.3.5 1.8 1.6 2.9 2.7 3.2C11.8 6.6 13.3 4.6 15 3c.4 3.4 3.5 5.9 3.5 11.2 0 4-2.7 6.8-6.5 6.8z"/>',
   // condition and mood
   health: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z"/><path d="M12 17.5v-6"/>',
@@ -30,7 +32,7 @@ const P = {
 };
 
 /** The icon of each kind of entry in the day off screen. */
-export const AWAY_ICONS = { sleep: 'moon', wake: 'sun', shower: 'hygiene', hobby: 'fun', meal: 'hunger', drink: 'thirst', bathroom: 'bladder', social: 'social', event: 'star' };
+export const AWAY_ICONS = { sleep: 'moon', wake: 'sun', shower: 'hygiene', leisure: 'fun', hobby: 'fun', meal: 'hunger', drink: 'thirst', bathroom: 'bladder', social: 'social', event: 'star' };
 
 export function icon(name, { size = 22, cls = '' } = {}) {
   const span = document.createElement('span');

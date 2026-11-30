@@ -1,15 +1,17 @@
-// The first activation (spec, section 5): KinState asks the Kin once how its body is right now, then shows each answer
-// and the value the need starts at. A line that could not be read is asked again once; Fun is not asked (starts at 70).
+// The first activation: KinState asks the Kin once how its body and daily state are right now (Template 1 JSON v2),
+// then shows each need's answer and starting value. Any unreadable key is asked again once (fallback 70).
 import { h } from '../dom.js';
 import { icon, spinner } from '../icons.js';
 import { needOf, bandOf } from '../../core/needs.js';
-import { BOOTSTRAP_QUESTION } from '../../core/prompts.js';
+import { buildBootstrapQuestion, askedKeys } from '../../core/prompts.js';
 import { avatar, possessive, renderProblem } from './common.js';
 import { renderKinList } from './kinList.js';
 
 /** `v` is the view; `entry.phase` is "new" (nothing asked yet) or "bootstrap" (the answers are coming in). */
 export function renderFirstActivation(v, kin, entry) {
   const busy = v.S.busy[kin.id];
+  const profile = v.store.profile();
+  const question = buildBootstrapQuestion({ name: kin.name, keys: askedKeys(profile), allergies: Boolean(profile.allergies) });
   return h('section', { class: 'card', 'aria-label': `First activation: getting to know ${kin.name}` },
     h('div', { class: 'card-top' },
       h('div', { class: 'who-row' }, avatar(48), h('span', { class: 'who' },
@@ -21,7 +23,7 @@ export function renderFirstActivation(v, kin, entry) {
       renderProblem(v, kin, entry, busy),
       h('details', { class: 'reader block-gap', style: 'margin-top:14px' },
         h('summary', { 'data-key': 'see-question' }, `See the question ${kin.name} gets`),
-        h('div', { class: 'code' }, BOOTSTRAP_QUESTION))));
+        h('div', { class: 'code' }, question))));
 }
 
 function renderAsk(v, kin, busy) {
@@ -30,10 +32,11 @@ function renderAsk(v, kin, busy) {
 }
 
 function renderAnswers(v, kin, entry, busy) {
-  const answers = entry.bootstrap ? entry.bootstrap.answers : [];
+  const b = entry.bootstrap;
+  const answers = b ? b.answers : [];
   const asked = answers.filter((a) => a.asked);
   const read = asked.filter((a) => !a.retrying && a.start !== null).length;
-  const waiting = asked.some((a) => a.retrying);
+  const waiting = Boolean(b && ((b.waiting && b.waiting.length > 0) || asked.some((a) => a.retrying)));
   const pct = asked.length ? Math.round((read / asked.length) * 100) : 0;
   return [
     h('div', { class: 'progress-head' }, h('span', { style: 'font-weight:650' }, `${read} of ${asked.length} answers read`), waiting ? h('span', { class: 'muted small' }, 'asking again…') : null),
@@ -42,7 +45,7 @@ function renderAnswers(v, kin, entry, busy) {
     h('div', { class: 'facts' }, ...answers.map((a) => answerRow(a))),
     h('button', { type: 'button', class: 'btn primary block block-gap', 'data-key': 'update', disabled: waiting || Boolean(busy) || undefined, onClick: () => v.store.update('track') },
       busy ? [spinner(), 'Starting…'] : 'Start tracking'),
-    h('p', { class: 'help' }, 'Starts when every line is read. A line that still can’t be read starts at 70.'),
+    h('p', { class: 'help' }, 'Starts when every answer is read. An answer that still can’t be read starts at 70.'),
   ];
 }
 
@@ -52,7 +55,7 @@ function answerRow(a) {
   const iconEl = h('span', { class: 'row-icon' }, icon(need ? need.icon : 'person', { size: 22 }));
   if (a.retrying) {
     return h('div', { class: 'fact retry', 'data-testid': `answer-${a.need}` }, iconEl,
-      h('span', { class: 'fact-text' }, h('span', { class: 'row-label' }, label), h('span', { class: 'answer' }, 'Couldn’t read this line. Asking once more.')),
+      h('span', { class: 'fact-text' }, h('span', { class: 'row-label' }, label), h('span', { class: 'answer' }, 'Couldn’t read this answer. Asking once more.')),
       spinner());
   }
   const start = a.start === null ? 70 : a.start;

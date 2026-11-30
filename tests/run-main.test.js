@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LINES, MOOD } from './support/fake-kindroid.js';
+import { BOOTSTRAP_JSON, MOOD } from './support/fake-kindroid.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const fakeKin = fileURLToPath(new URL('./support/fake-kin-cli.mjs', import.meta.url));
@@ -17,7 +17,7 @@ function run(event, { options = {}, settings = { kinId: 'k1', tz: 'America/Sao_P
   const dir = mkdtempSync(join(tmpdir(), 'kinstate-run-'));
   mkdirSync(join(dir, 'files'));
   if (settings) writeFileSync(join(dir, 'files', 'settings.json'), JSON.stringify(settings));
-  writeFileSync(join(dir, 'options.json'), JSON.stringify({ lines: LINES, mood: MOOD_CURLY, ...options }));
+  writeFileSync(join(dir, 'options.json'), JSON.stringify({ bootstrap: BOOTSTRAP_JSON, mood: MOOD_CURLY, ...options }));
   const exec = (ev, input) => spawnSync(process.execPath, ['main.js'], { cwd: root, input: input ?? JSON.stringify(ev), encoding: 'utf8', env: { ...process.env, KIN_BIN: fakeKin, FAKE_DIR: dir }, timeout: 20000 });
   const r = exec(event, stdin);
   const calls = () => (existsSync(join(dir, 'calls.jsonl')) ? readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -30,7 +30,7 @@ const action = (op) => ({ trigger: 'action', action: 'update_status', input: { k
 test('the screen’s Ask, then Start tracking, through the real main.js: kin end once each, the answers read whole', () => {
   const r = run(action('start'));
   assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(r.ends(), [['end', 'All 7 answers read.']]);
+  assert.deepEqual(r.ends(), [['end', 'All 10 answers read.']]);
   const ask = r.calls().find((c) => c[0] === 'ask');
   assert.deepEqual(ask.slice(0, 3), ['ask', '--kin', 'k1']);
   assert.equal(r.status().kins.k1.phase, 'bootstrap');
@@ -41,7 +41,7 @@ test('the screen’s Ask, then Start tracking, through the real main.js: kin end
   assert.equal(e.mood.cause, 'my sister cancelled our lunch, she’s again', 'split inside a UTF-8 character, still read whole');
   const tell = r.calls().find((c) => c[0] === 'tell');
   assert.deepEqual(tell.slice(0, 7), ['tell', '--kin', 'k1', '--key', 'body', '--ttl', '3']);
-  assert.match(tell[7], /^\[body, \d{1,2}:\d{2} [AP]M\] Hygiene: needs a shower \(31\)$/);
+  assert.match(tell[7], /^\[body, \d{1,2}:\d{2} [AP]M\] Hygiene: needs a shower \(31, last showered \d+ h ago\)$/);
   assert.deepEqual(r.ends()[1], ['end', 'Status updated.']);
   assert.match(t.stderr, /\[kinstate\] kin ask: \d+ characters in \d+ ms/, 'diagnostics on stderr');
   assert.doesNotMatch(t.stderr + JSON.stringify(r.ends()), /sister|irritated|pasta/, 'never the Kin’s words in the logs or kin end');

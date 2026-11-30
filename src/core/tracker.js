@@ -1,12 +1,13 @@
-// One Kin's entry, brought up to now (spec, section 2.2): time passes in the engine since the last run, the daily
-// counts start again on a new day, and each need gets what the screen shows (value, rate and why, next band change,
-// last refills). Also the first-activation steps: the answers read so far, and the start of tracking. Pure: no Node,
-// no kin calls; the run (run/program.js) asks, tells and saves around these.
-import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, bedtimeQuality, cycleOn, needIdsFor } from './engine.js';
+// One Kin's entry, brought up to now: time passes in the engine since the last run, the daily counts start again on a
+// new day, and each need gets what the screen shows (value, rate and why, next band change, last refills). Also the
+// first-activation steps: the JSON keys read so far, and the start of tracking. Pure: no Node, no kin calls.
+import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, bedtimeQuality, cycleOn, needIdsFor } from './engine.js';
 import { startingValues, NOT_READ_START } from './bootstrap.js';
-import { ASKED_NEEDS } from './prompts.js';
+import { askedKeys } from './prompts.js';
+import { factRank, FINE } from './notes.js';
 import { dayKey, nextQuarter } from './time.js';
 import { normalizeEntry } from './state.js';
+import { uiVal } from './needs.js';
 
 /** @import { Entry, Engine, Profile, NeedState, Bootstrap } from './state.js' */
 
@@ -14,9 +15,23 @@ const START_VALUE = 70;
 const DESIRE_START = 100; // a Desire that appears later (the libido was none) starts satisfied
 
 /** An engine record that knows nothing yet. @returns {Engine} */
-function emptyEngine() {
-  return { at: null, values: {}, asleep: false, sleepQuality: null, sleepSince: null, sleepStartEnergy: null, bladderZeroSince: null,
-    caffeineAt: null, alcoholAt: null, day: null, bodyNote: null, bladderToldAt: null, cycleNote: null };
+export function emptyEngine() {
+  return {
+    at: null, values: {}, asleep: false, awakeOverride: false, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
+    awakeSince: null, lastSleepHours: null, zeroEnergySince: null,
+    lastMealAt: null, lastFood: '', mealProfile: null, mealProfileUntil: null, stuffedUntil: null, starvingSince: null,
+    dailyIntake: 0, dayTrackedMin: 0, lastBalanceStep: null,
+    lastDrinkAt: null, lastDrink: '', caffeineAt: null, caffeineLoan: 0, caffeineCrashAt: null, caffeineDosesSinceSleep: 0,
+    alcoholAt: null, alcoholUnits: 0, alcoholPeakUnits: 0, alcoholDehydrateUntil: null, hungoverUntil: null, alcoholTold: FINE,
+    dehydratedSince: null, bladderZeroSince: null,
+    lastShowerAt: null, soilState: 'clean',
+    boringUntil: null, lowFunSince: null, funSession: null,
+    lastSocialAt: null, lowSocialSince: null, socialSession: null,
+    inSocialSince: null, lastChatActivityAt: null, socialMode: 'none', socialTone: 'none', intimateComfort: false, lowSolitudeSince: null,
+    cognitiveMode: 'ordinary', lowMentalSince: null,
+    refractoryUntil: null, highDesireSince: null,
+    day: null, bodyNote: null, bladderToldAt: null, cycleNote: null,
+  };
 }
 
 /**
@@ -28,7 +43,8 @@ function emptyEngine() {
  */
 export function advance(entry, { profile, tz, now }) {
   const ids = needIdsFor(profile);
-  const engine = entry.engine ? { ...entry.engine } : { ...emptyEngine(), at: now.toISOString() };
+  const hadEngine = Boolean(entry.engine);
+  const engine = entry.engine ? { ...emptyEngine(), ...entry.engine } : { ...emptyEngine(), at: now.toISOString(), asleep: isAsleep(now, profile, tz) };
   const values = {};
   for (const id of ids) {
     const known = engine.values[id] ?? (entry.needs[id] ? entry.needs[id].value : undefined);
@@ -37,27 +53,41 @@ export function advance(entry, { profile, tz, now }) {
   const from = engine.at && Date.parse(engine.at) < now.getTime() ? new Date(engine.at) : now;
   const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health });
   const state = { ...engine, ...run.state };
-  const asleep = isAsleep(now, profile, tz);
+  const asleep = from.getTime() < now.getTime() || hadEngine ? Boolean(state.asleep) : isAsleep(now, profile, tz);
   const cycle = cycleOn(now, profile, tz);
-  if (asleep && state.sleepQuality === null) state.sleepQuality = bedtimeQuality({ values: run.values, health: entry.health, phase: cycle && cycle.phase, profile, caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, at: now });
+  if (asleep && state.sleepQuality === null) {
+    state.sleepQuality = bedtimeQuality({
+      values: run.values, health: entry.health, phase: cycle && cycle.phase, profile,
+      caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits, at: now,
+    });
+  }
 
   const today = dayKey(now, tz);
-  const newDay = state.day !== today;
-  const moment = { asleep, sleepQuality: state.sleepQuality ?? 1, values: run.values, health: entry.health, phase: cycle && cycle.phase, profile };
+  const newDay = engine.day !== today;
+  const inWorkSchedule = !asleep && isWorking(now, profile, tz);
+  const moment = {
+    asleep, sleepQuality: state.sleepQuality ?? 1, values: run.values, health: entry.health,
+    phase: cycle && cycle.phase, profile, state, at: now, tz, inWorkSchedule,
+  };
   const next = nextChanges({ values: run.values, state, now, profile, tz, health: entry.health });
+
   /** @type {Object<string, NeedState>} */
   const needs = {};
   for (const id of ids) {
     const before = entry.needs[id];
     const events = run.events.filter((e) => e.need === id).reverse();
+    const val = uiVal(run.values[id]);
+    const prevTold = before ? before.told : null;
+    const resetRank = prevTold && prevTold.text !== FINE ? factRank(id, prevTold.text, val) : 0;
     needs[id] = {
-      value: Math.round(run.values[id]),
+      value: val,
       ...describeRate(id, moment),
       next: next[id],
       recent: [...events, ...(before ? before.recent : [])].slice(0, 5),
-      told: before ? before.told : null,
+      told: prevTold,
       updatesToday: before && !newDay ? before.updatesToday : 0,
       updatesMax: NEED_RULES[id].cap,
+      lastChargedRank: before && !newDay ? (before.lastChargedRank || 0) : resetRank,
     };
   }
   return {
@@ -73,33 +103,58 @@ export function advance(entry, { profile, tz, now }) {
 
 // ------------------------------------------------------------ the first activation
 
-/** The needs the first question asks about for this profile: all lines, without Desire when the libido is none. */
-export const askedNeeds = (profile) => ASKED_NEEDS.filter((id) => needIdsFor(profile).includes(id));
+export { askedKeys };
+
+const NEED_SOURCE_KEYS = {
+  hunger: ['full_meal', 'food'],
+  thirst: ['drink'],
+  energy: ['sleep'],
+  bladder: ['bathroom_h'],
+  hygiene: ['hygiene'],
+  fun: ['fun'],
+  social: ['social'],
+  solitude: ['social'],
+  mental: ['mental'],
+  desire: ['desire'],
+};
 
 /**
- * The first activation's record, from the facts read so far: each asked need's answer and starting value, the lines
- * still waiting (`waiting`: asked again; once that is done too, they start at 70), and Fun, not asked.
- * @param {{ facts: Object<string, object>, at: Date, asked: string[], waiting: string[] }} input
+ * The first activation's record, from the JSON facts read so far.
+ * @param {{ facts: Object<string, any>, at: Date, profile?: Profile, waiting?: string[] }} input
  * @returns {Bootstrap}
  */
-export function bootstrapRecord({ facts, at, asked, waiting }) {
-  const known = startingValues(facts, at);
-  const answers = asked.map((need) => {
+export function bootstrapRecord({ facts, at, profile, waiting = [] }) {
+  const known = startingValues(facts, at, profile);
+  const ids = needIdsFor(profile || { libido: 'medium' });
+  const answers = ids.map((need) => {
+    const srcKeys = NEED_SOURCE_KEYS[need] || [need];
+    const isRetrying = srcKeys.some((k) => waiting.includes(k));
+    if (isRetrying) return { need, answer: '', start: null, retrying: true, asked: true };
     const a = known.answers[need];
     if (a) return { need, answer: a.answer, start: a.start, retrying: false, asked: true };
-    if (waiting.includes(need)) return { need, answer: '', start: null, retrying: true, asked: true };
     return { need, answer: 'Couldn’t read the answer', start: NOT_READ_START, retrying: false, asked: true };
   });
-  answers.push({ need: 'fun', answer: '', start: START_VALUE, retrying: false, asked: false });
-  return { at: at.toISOString(), answers, facts, recent: known.recent, body: known.body };
+  return {
+    at: at.toISOString(),
+    answers,
+    waiting,
+    facts,
+    recent: known.recent,
+    health: known.health,
+    body: known.body,
+  };
 }
 
-/** The lines of the first activation still waiting to be asked again. */
-export const waitingLines = (entry) => (entry.bootstrap ? entry.bootstrap.answers.filter((a) => a.retrying).map((a) => a.need) : []);
+/** The JSON keys of the first activation still waiting to be asked again. */
+export function waitingLines(entry) {
+  const b = entry.bootstrap;
+  if (!b) return [];
+  if (Array.isArray(b.waiting) && b.waiting.length) return b.waiting;
+  return b.answers.filter((a) => a.retrying).map((a) => a.need);
+}
 
 /**
- * Start tracking (the screen's Start tracking): the answers become the needs, as they were when the Kin answered
- * (time then passes from that moment), with what refilled them before. A line still waiting starts at 70.
+ * Start tracking (the screen's Start tracking): the bootstrap answers, health and body state become the entry.
  * @param {Entry} entry  in the bootstrap phase
  * @param {{ profile: Profile, tz: string, now: Date }} options
  * @returns {Entry}
@@ -114,9 +169,33 @@ export function startTracking(entry, { profile, tz, now }) {
   }
   const needs = {};
   for (const id of Object.keys(values)) {
-    needs[id] = { value: values[id], rate: null, factors: [], next: null, told: null, updatesToday: 0, updatesMax: NEED_RULES[id].cap,
-      recent: (b ? b.recent : []).filter((r) => r.need === id).sort((x, y) => Date.parse(y.at || '') - Date.parse(x.at || '')).map(({ need, ...r }) => r).slice(0, 5) };
+    needs[id] = {
+      value: values[id],
+      rate: null,
+      factors: [],
+      next: null,
+      told: null,
+      updatesToday: 0,
+      updatesMax: NEED_RULES[id].cap,
+      lastChargedRank: 0,
+      recent: (b ? b.recent : [])
+        .filter((r) => r.need === id)
+        .sort((x, y) => Date.parse(y.at || '') - Date.parse(x.at || ''))
+        .map(({ need, ...r }) => r)
+        .slice(0, 5),
+    };
   }
-  const fresh = normalizeEntry({ name: entry.name, phase: 'tracking', lastReadAt: entry.lastReadAt, mood: entry.mood, rev: entry.rev });
-  return advance({ ...fresh, needs, engine: { ...emptyEngine(), at, values, ...(b ? b.body : {}) } }, { profile, tz, now });
+  const fresh = normalizeEntry({
+    name: entry.name,
+    phase: 'tracking',
+    lastReadAt: entry.lastReadAt,
+    health: b && b.health ? b.health : entry.health,
+    mood: entry.mood,
+    rev: entry.rev,
+  });
+  return advance({
+    ...fresh,
+    needs,
+    engine: { ...emptyEngine(), ...(b ? b.body : {}), at, values },
+  }, { profile, tz, now });
 }
