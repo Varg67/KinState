@@ -150,7 +150,14 @@ export function waitingLines(entry) {
   const b = entry.bootstrap;
   if (!b) return [];
   if (Array.isArray(b.waiting) && b.waiting.length) return b.waiting;
-  return b.answers.filter((a) => a.retrying).map((a) => a.need);
+  const out = [];
+  for (const a of b.answers) {
+    if (!a.retrying) continue;
+    for (const k of (NEED_SOURCE_KEYS[a.need] || [a.need])) {
+      if (out.indexOf(k) < 0) out.push(k);
+    }
+  }
+  return out;
 }
 
 /**

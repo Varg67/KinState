@@ -817,7 +817,8 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       // Fix T-3: Hangover scheduled on wake after >= 2h sleep with session peak >= 3.5u
       if (sleptMin >= 120) {
         if ((state.alcoholPeakUnits || 0) >= 3.5) {
-          state.hungoverUntil = new Date(t + 5 * 3600e3).toISOString();
+          const soberMs = (state.alcoholUnits || 0) >= 0.8 ? (((state.alcoholUnits || 0) - 0.8) / 0.9) * 3600e3 : 0;
+          state.hungoverUntil = new Date(t + soberMs + 5 * 3600e3).toISOString();
           if (values.thirst !== undefined) values.thirst = clamp(values.thirst - 15, 0, 100);
           state.alcoholPeakUnits = 0;
         } else {

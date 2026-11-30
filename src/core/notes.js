@@ -51,7 +51,10 @@ export function factRank(id, fact, value) {
   if (!fact || fact === FINE) return 0;
   if (id === 'hunger' && fact === 'Uncomfortably full') return 1;
   if (id === 'hygiene' && (fact === 'Sweaty from exertion' || fact === 'Got dirty, needs to wash up')) return 1;
-  return RANK[bandOf(value)] || 1;
+  const need = needOf(id);
+  const idx = need ? need.facts.indexOf(fact) : -1;
+  if (idx >= 0) return idx + 1;
+  return RANK[bandOf(value)] || 0;
 }
 
 /** "Desire a bit high" under the label Desire reads "Desire: a bit high". */
@@ -94,6 +97,10 @@ function formatPressingItem(f, engine, now) {
     const h = hoursAgoWhole(engine && engine.lastShowerAt, now);
     return h ? `${label}: ${words} (${v}, last showered ${h} h ago)` : `${label}: ${words} (${v})`;
   }
+  if (f.id === 'social') {
+    const h = hoursAgoWhole(engine && engine.lastSocialAt, now);
+    return h ? `${label}: ${words} (${v}, alone for ${h} h)` : `${label}: ${words} (${v})`;
+  }
   return `${label}: ${words} (${v})`;
 }
 
@@ -110,16 +117,35 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz })
   const when = clockText(now, tz);
   const wasAsleepNote = Boolean(note && note.text && note.text.includes('Currently asleep'));
 
-  // Sleep pause: send only short sleep state without touching needs[id].told or updatesToday
+  // Sleep pause: pause non-bladder needs without touching their told/updatesToday, while allowing urgent bladder (< 15) through
   if (engine && engine.asleep) {
-    if (wasAsleepNote && !older(note.at, now, BODY_TTL_HOURS)) return null;
     const since = engine.sleepSince ? clockText(new Date(engine.sleepSince), tz) : when;
+    const bSt = needs.bladder || null;
+    const prevB = bSt && bSt.told ? bSt.told.text : FINE;
+    const prevRank = bSt ? (bSt.lastChargedRank || 0) : 0;
+    let nextB = prevB;
+    if (bSt && uiVal(bSt.value) < 15) {
+      const inGrace = Boolean(bladderToldAt) && now.getTime() - Date.parse(bladderToldAt) < BLADDER_GRACE_MIN * 60000;
+      const needsCharge = 3 > prevRank;
+      const atCap = bSt.updatesMax !== null && bSt.updatesToday >= bSt.updatesMax;
+      if (!inGrace && !(needsCharge && atCap)) nextB = 'At the limit';
+    } else if (prevB === 'At the limit') {
+      nextB = FINE;
+    }
+    const urgentBladder = Boolean(bSt && uiVal(bSt.value) < 15 && nextB === 'At the limit');
+    const bladderChanged = Boolean(bSt && nextB !== prevB);
+    if (wasAsleepNote && !bladderChanged && !older(note.at, now, BODY_TTL_HOURS)) return null;
+
+    const text = urgentBladder
+      ? `[body, ${when}] Currently asleep (since ${since}) · ${formatPressingItem({ id: 'bladder', value: bSt.value, fact: 'At the limit', rank: 3 }, engine, now)}`
+      : `[body, ${when}] Currently asleep (since ${since}).`;
+    const chargesBladder = bladderChanged && nextB === 'At the limit' && 3 > prevRank;
     return {
-      text: `[body, ${when}] Currently asleep (since ${since}).`,
-      causes: [],
-      changed: [],
-      toldFacts: {},
-      nextRanks: {},
+      text,
+      causes: chargesBladder ? ['bladder'] : [],
+      changed: bladderChanged ? ['bladder'] : [],
+      toldFacts: bladderChanged ? { bladder: nextB } : {},
+      nextRanks: bladderChanged ? { bladder: nextB === FINE ? 0 : 3 } : {},
       alcoholTold: engine.alcoholTold || FINE,
       asleepNote: true,
     };

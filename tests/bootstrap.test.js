@@ -33,9 +33,12 @@ test('Template 1 JSON v2 matches the audited 3,744-character specification and p
 });
 
 test('json.js strips leading ~ before numeric literals without touching strings', () => {
-  const parsed = parseJsonObject('{"bathroom_h": ~2, "food": {"name": "soup ~hot", "h": ~ 0.5, "portion": "light", "profile": "balanced"}}');
+  const parsed = parseJsonObject('{"bathroom_h": ~2, "neg1": -~1, "neg2": ~-2, "negHalf": -~ 0.5, "food": {"name": "soup ~hot", "h": ~ 0.5, "portion": "light", "profile": "balanced"}}');
   assert.equal(parsed.ok, true);
   assert.equal(parsed.value.bathroom_h, 2);
+  assert.equal(parsed.value.neg1, -1);
+  assert.equal(parsed.value.neg2, -2);
+  assert.equal(parsed.value.negHalf, -0.5);
   assert.equal(parsed.value.food.h, 0.5);
   assert.equal(parsed.value.food.name, 'soup ~hot');
 });

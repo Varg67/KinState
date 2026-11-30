@@ -89,8 +89,8 @@ test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRan
   assert.match(n2.text, /Fun: needs a distraction \(40\)/, 'unhidden even when updatesToday === updatesMax because rank 1 was already charged');
   assert.equal(n2.causes.includes('fun'), false, 'unhiding previously charged band costs 0');
 
-  // Sleep pause sends short sleep note without touching need told keys
-  const sleepNote = bodyNote({
+  // Sleep pause sends short sleep note without touching non-bladder keys, while urgent bladder (< 15) breaks through
+  const urgentSleepNote = bodyNote({
     needs,
     note: { text: n1.text, at: now.toISOString() },
     bladderToldAt: null,
@@ -98,9 +98,30 @@ test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRan
     now: new Date('2026-11-29T23:05:00Z'),
     tz: TZ,
   });
-  assert.equal(sleepNote.text, '[body, 11:05 PM] Currently asleep (since 11:00 PM).');
-  assert.deepEqual(sleepNote.changed, []);
-  assert.deepEqual(sleepNote.causes, []);
+  assert.equal(urgentSleepNote.text, '[body, 11:05 PM] Currently asleep (since 11:00 PM) · Bladder: at the limit (12)');
+
+  const calmSleepNote = bodyNote({
+    needs: { ...needs, bladder: needState(60) },
+    note: { text: n1.text, at: now.toISOString() },
+    bladderToldAt: null,
+    engine: eng({ asleep: true, sleepSince: '2026-11-29T23:00:00Z' }),
+    now: new Date('2026-11-29T23:05:00Z'),
+    tz: TZ,
+  });
+  assert.equal(calmSleepNote.text, '[body, 11:05 PM] Currently asleep (since 11:00 PM).');
+  assert.deepEqual(calmSleepNote.changed, []);
+  assert.deepEqual(calmSleepNote.causes, []);
+
+  // Social pressing note includes dynamic "alone for X h" suffix from engine.lastSocialAt
+  const socNote = bodyNote({
+    needs: { social: needState(38) },
+    note: null,
+    bladderToldAt: null,
+    engine: eng({ lastSocialAt: '2026-11-29T12:00:00Z' }),
+    now,
+    tz: TZ,
+  });
+  assert.equal(socNote.text, '[body, 6:00 PM] Social: wants company (38, alone for 6 h)');
 });
 
 test('G3, G4 & G5: clamp before sleep, uiVal threshold consistency, and post-sleep nextChanges tracking', () => {

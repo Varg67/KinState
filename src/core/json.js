@@ -169,7 +169,14 @@ function normalizeLoose(text) {
     let read = null;
     for (const reader of READERS) if ((read = reader(text, i, out))) break;
     if (read) { out += read.out; i = read.end; }
-    else if (text[i] === '~' && /[:[,]\s*$/.test(out) && /^\s*\d/.test(text.slice(i + 1))) { /* drop ~ before number */ }
+    else if (text[i] === '~') {
+      const rest = text.slice(i + 1);
+      const afterMinus = /[:[,]\s*-\s*$/.test(out) ? /^\s*(?=\d)/.exec(rest) : null;
+      const beforeNum = !afterMinus && /[:[,]\s*$/.test(out) ? /^(\s*-\s*|\s*)(?=\d)/.exec(rest) : null;
+      if (afterMinus) { out = out.replace(/-\s*$/, '-'); i += afterMinus[0].length; }
+      else if (beforeNum) { if (beforeNum[1].includes('-')) out += '-'; i += beforeNum[0].length; }
+      else out += text[i];
+    }
     else out += text[i];
   }
   return out.replace(/,(\s*[}\]])/g, '$1');
