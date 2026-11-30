@@ -31,6 +31,28 @@ export function dayKey(date, tz) {
   return `${p.y}-${pad(p.m)}-${pad(p.d)}`;
 }
 
+/**
+ * The first minute of the person's calendar day of `date` (its midnight, or 01:00 where the clocks skip midnight).
+ * Robust to an offset change since midnight: a first guess from the offset now, then a search by the minute for the
+ * first moment whose day is `date`'s day (zones with whole-minute offsets).
+ */
+export function startOfDay(date, tz) {
+  const t = date.getTime();
+  const day = dayKey(date, tz);
+  const p = zonedParts(date, tz);
+  const offset = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - (t - (((t % 60000) + 60000) % 60000));
+  const guess = Date.UTC(p.y, p.m - 1, p.d) - offset;
+  let lo = guess - 3 * 3600e3; // a moment of the day before
+  while (dayKey(new Date(lo), tz) >= day) lo -= 3 * 3600e3;
+  let hi = Math.min(t - (((t % 60000) + 60000) % 60000), guess + 3 * 3600e3); // a minute of the day itself
+  if (dayKey(new Date(hi), tz) < day) hi = t - (((t % 60000) + 60000) % 60000);
+  while (hi - lo > 60000) {
+    const mid = lo + Math.floor((hi - lo) / 120000) * 60000;
+    if (dayKey(new Date(mid), tz) >= day) hi = mid; else lo = mid;
+  }
+  return new Date(hi);
+}
+
 /** Minutes since the person's midnight (0 to 1439). */
 export function minutesOfDay(date, tz) {
   const p = zonedParts(date, tz);

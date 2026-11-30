@@ -2,8 +2,9 @@
 // One note per theme, sent with `kin tell --key <theme> --ttl <hours>`:
 //   [body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34, last ate 4 h ago)
 //   [cycle] PMS (day 25 of 28).
+//   [health] A cold (day 2 of 4), at its peak: runny nose, blocked nose, sneezing, low energy.
 // Pure: no Node.
-import { NEEDS, CYCLE_PHASES, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
+import { NEEDS, CYCLE_PHASES, CONDITIONS, isCondition, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
 import { isHungover, interactionPhase } from './engine.js';
 import { clockText } from './time.js';
 
@@ -11,6 +12,9 @@ export const BODY_KEY = 'body';
 export const BODY_TTL_HOURS = 3;
 export const CYCLE_KEY = 'cycle';
 export const CYCLE_TTL_HOURS = 24;
+/** Short, and sent again while still ill, so a cured illness lapses within 2 h without a clearing note. */
+export const HEALTH_KEY = 'health';
+export const HEALTH_TTL_HOURS = 2;
 /** A note still needed is sent again this long before its ttl runs out. */
 const RENEW_BEFORE_MIN = 30;
 const BLADDER_FROM = 30;
@@ -256,4 +260,39 @@ export function cycleNote({ cycle, note, now }) {
     ? `[cycle] No period, PMS or fertile window now (${day}).`
     : `[cycle] ${CYCLE_PHASES[cycle.phase]} (${day}).`;
   return { text, phase: cycle.phase };
+}
+
+/** Objective physical symptoms only, in fixed words, by condition and stage. Never a feeling or a mood. */
+export const HEALTH_SYMPTOMS = {
+  cold: { start: 'scratchy throat, sneezing', peak: 'runny nose, blocked nose, sneezing, low energy', recovery: 'lingering cough, a slightly blocked nose' },
+  flu: { start: 'chills, aching muscles', peak: 'fever, body aches, exhaustion, little appetite', recovery: 'tiredness, a lingering cough' },
+  stomach: { start: 'a queasy stomach', peak: 'nausea, stomach cramps, frequent bathroom trips, little appetite', recovery: 'a sensitive stomach' },
+  allergy: { start: 'itchy eyes, sneezing', peak: 'itchy watery eyes, sneezing, runny nose', recovery: 'mild sneezing' },
+  headache: { start: 'a dull headache', peak: 'a pounding headache, sensitive to light and noise', recovery: 'a fading headache' },
+};
+const HEALTH_STAGE_WORDS = { start: 'starting', peak: 'at its peak', recovery: 'getting better' };
+
+/** "[health] A cold (day 2 of 4), at its peak: runny nose, ..." — an illness of hours has no day. Null for no illness. */
+export function healthText(health) {
+  if (!health || !isCondition(health.condition)) return null;
+  const days = health.days > 1 ? ` (day ${health.day} of ${health.days})` : '';
+  const stage = Object.prototype.hasOwnProperty.call(HEALTH_STAGE_WORDS, health.stage) ? health.stage : 'peak';
+  const symptoms = HEALTH_SYMPTOMS[health.condition][stage];
+  return `[health] ${CONDITIONS[health.condition]}${days}, ${HEALTH_STAGE_WORDS[stage]}: ${symptoms}.`;
+}
+
+/**
+ * The health note to send now, or null: only while ill, when the condition, stage or day changes, and again 30 min
+ * before the 2 h ttl runs out. Healthy: nothing is sent (the last note lapses by itself).
+ * @param {{ health: import('./state.js').Health|null, note: { key: string, at: string }|null, now: Date }} input
+ * `changed` is false for a renewal of the same note (it does not count as a new note in tellsToday).
+ * @returns {{ text: string, key: string, changed: boolean }|null}
+ */
+export function healthNote({ health, note, now }) {
+  const text = healthText(health);
+  if (!text) return null;
+  const key = `${health.condition}:${health.stage}:${health.day}`;
+  const changed = !note || note.key !== key;
+  if (!changed && !older(note.at, now, HEALTH_TTL_HOURS)) return null;
+  return { text, key, changed };
 }

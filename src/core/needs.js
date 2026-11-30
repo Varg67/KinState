@@ -131,7 +131,21 @@ export const CONDITIONS = {
   allergy: 'An allergy attack',
   headache: 'A bad headache',
 };
+/** Whether `c` is one of the conditions (own keys only: 'constructor' or '__proto__' are not illnesses). */
+export function isCondition(c) {
+  return typeof c === 'string' && Object.prototype.hasOwnProperty.call(CONDITIONS, c);
+}
 export const STAGES = { start: 'Starting', peak: 'At its peak', recovery: 'Getting better' };
+/** Where an illness's progress (0 to 1) enters each stage; the stage follows progress, so it never goes back. */
+export const STAGE_FROM = { start: 0, peak: 0.2, recovery: 0.7 };
+export function stageOf(progress) {
+  return progress >= STAGE_FROM.recovery ? 'recovery' : progress >= STAGE_FROM.peak ? 'peak' : 'start';
+}
+/** "Day N of M" of an illness, from its progress and its length in hours (an illness of hours is day 1 of 1). */
+export function illnessDays(progress, baseHours) {
+  const days = Math.max(1, Math.round(baseHours / 24));
+  return { day: Math.min(days, Math.floor((progress * baseHours) / 24) + 1), days };
+}
 export const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '' };
 
 /** The mood list asked to the Kin (spec, section 10): The Sims 4's emotions and a few more. */

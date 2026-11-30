@@ -2,6 +2,14 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
+## 0.5.0 · 30 nov 2026 (Fase 3a: saúde)
+- A virada da meia-noite agora roda dentro do motor, um dia de cada vez: com o Kin 3 dias fora, os 3 sorteios diários acontecem (até 14 dias). Corrige o FASE3-B5.
+- Sorteios diários determinísticos (`src/core/rng.js`): o mesmo Kin no mesmo dia tem sempre o mesmo resultado, rode o app de 15 em 15 minutos ou uma vez por dia.
+- Saúde que evolui (`src/core/health.js`): resfriado, gripe, estômago, dor de cabeça e alergia, com início, pico e recuperação. Chance diária calibrada pela imunidade e pelo estilo de vida (noite curta, bebida, comida, treino), recuperação mais rápida com descanso e mais lenta com abuso, e 14–21 dias de imunidade depois de uma infecção.
+- Nota `[health]` ao Kin, em palavras fixas, só enquanto doente (`--key health --ttl 2`).
+- Revisão independente: condição com nome de built-in (`constructor`) travava o Kin doente; desmaio de tarde contava como noite mal dormida; a infecção dependia de onde as execuções começavam; um dia salvo no futuro congelava os limites diários; o início do dia errado em fusos com horário de verão.
+- 299 testes.
+
 ## 0.4.0 · 30 nov 2026 (Fase 2: correlações)
 - Histerese nas faixas das notas: oscilar entre 49 e 51 não gasta mais o teto diário; a faixa mais grave fura o teto uma vez.
 - Eventos compostos (`applySceneEvents`) numa ordem fixa: banho → refeição → bebida → uma atividade; o vinho do jantar não conta mais como "estômago vazio".

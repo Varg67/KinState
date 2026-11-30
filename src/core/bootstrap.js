@@ -427,6 +427,7 @@ export function startingValues(facts, at, rawProfile) {
       body.sleepQuality = 1;
       body.sleepStartEnergy = val;
       body.lastSleepHours = sleep.slept_h;
+      body.lastNightSleepHours = sleep.slept_h;
       body.lastSleepQuality = clamp(qMult, 0.6, 1.15);
       // The awake clock from the end of the main sleep: waking from this nap takes twice its length off it.
       body.awakeSince = ago(sleep.ended_h);
@@ -445,6 +446,7 @@ export function startingValues(facts, at, rawProfile) {
       body.awakeOverride = true;
       body.awakeOverrideUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
       body.lastSleepHours = sleep.slept_h;
+      body.lastNightSleepHours = sleep.slept_h;
       body.lastSleepQuality = clamp(qMult, 0.6, 1.15);
       body.awakeSince = ago(Math.max(0, sleep.ended_h - 2 * sleep.naps_h));
       if (answers.energy.start === 0) body.zeroEnergySince = at.toISOString();

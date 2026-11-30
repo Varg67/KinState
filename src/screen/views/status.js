@@ -74,7 +74,7 @@ function renderCondition(entry) {
   const rows = [];
   if (entry.health) {
     const x = entry.health;
-    rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}, day ${x.day} of ${x.days}. ${STAGES[x.stage]}.` }));
+    rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}${x.days > 1 ? `, day ${x.day} of ${x.days}` : ''}. ${STAGES[x.stage]}.` }));
   }
   if (entry.cycle) {
     const c = entry.cycle;

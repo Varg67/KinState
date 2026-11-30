@@ -5,7 +5,7 @@
 //                  from the Kin, the day off screen, and the first activation.
 // One writer per file, so the screen and a run never overwrite each other. Both are normalized on every read: a
 // damaged or hand-edited file can never break the screen or the run, it only falls back to defaults.
-import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampValue } from './needs.js';
+import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampValue, stageOf, illnessDays, isCondition } from './needs.js';
 
 /** @typedef {{ label: string, value: string }} Factor  one line of "why it drops at this rate" */
 /** @typedef {{ at: string|null, what: string, where: string, delta: number }} Refill  something that refilled a need */
@@ -33,7 +33,7 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {string|null} nextCheckAt
  * @property {string|null} inChatSince when the person came back to the chat (null: unknown, or away)
  * @property {Object<string, NeedState>} needs
- * @property {{ condition: string, day: number, days: number, stage: string }|null} health
+ * @property {Health|null} health
  * @property {{ phase: string, day: number, length: number }|null} cycle
  * @property {{ mood: string, intensity: number, about: string, cause: string, at: string|null }|null} mood
  * @property {{ from: string|null, to: string|null, toldAt: string|null, items: AwayItem[], alsoSent: string[] }|null} away
@@ -52,7 +52,7 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {string[]} waiting top-level JSON keys waiting to be asked again
  * @property {Object<string, any>} facts what was read from each JSON key (FACT_SCHEMA)
  * @property {(Refill & { need: string })[]} recent the refills the answers tell of, for the need detail
- * @property {{ condition: string, day: number, days: number, stage: string }|null} health initial health read from bootstrap
+ * @property {Health|null} health initial health read from bootstrap
  * @property {Partial<Engine>} body initial engine state read from bootstrap
  */
 /**
@@ -119,7 +119,13 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {{ at: string, intensity: 'light'|'moderate'|'intense', focus: 'cardio'|'general'|'strength' }|null} lastExercise
  * @property {string|null} postWorkoutThirstUntil Thirst drops × 1.25 until then
  * @property {string|null} postWorkoutHungerUntil Hunger drops × 1.25 until then
- * @property {string|null} day
+ * @property {number|null} lastNightSleepHours the last main sleep on the profile's schedule (not a collapse or a nap)
+ * @property {string|null} overtrainedAt the last intense workout started with Energy under 25
+ * @property {string|null} day the calendar day the engine last ran in (the daily work runs when it changes)
+ * @property {string|null} immuneUntil no daily infection draw before this day (after a cold, the flu or a stomach bug)
+ * @property {string|null} headacheDay the day of the last headache check (one a day)
+ * @property {string|null} allergyDay the day of the last allergy check (one a day)
+ * @property {{ key: string, at: string }|null} healthNote the last [health] note: condition:stage:day, and when
  * @property {{ text: string, at: string }|null} bodyNote
  * @property {string|null} bladderToldAt
  * @property {{ phase: string, at: string }|null} cycleNote
@@ -298,9 +304,37 @@ function normalizeAway(raw) {
   return { from: isoOrNull(raw.from), to: isoOrNull(raw.to), toldAt: isoOrNull(raw.toldAt), items, alsoSent: list(raw.alsoSent).map((x) => oneLine(x, 60)).filter(Boolean).slice(0, 6) };
 }
 
+/**
+ * An illness: `progress` 0 to 1 over `baseHours` of real time; `stage`, `day` and `days` follow from them.
+ * @typedef {{ condition: string, stage: string, progress: number, baseHours: number, onsetAt: string|null, day: number, days: number }} Health
+ */
+/** Typical length of an illness of hours, for a record without one (the old static health). */
+const HOURS_OF = { headache: 8, allergy: 12 };
+
+/**
+ * An illness, or null. An old static record ({ condition, day, days, stage }, from 0.4.0 and the first activation)
+ * moves to the evolving shape: its length is `days` (hours for a headache or an allergy) and its progress is where
+ * `day` and `stage` put it, whichever is further on.
+ * @returns {Health|null}
+ */
 function normalizeHealth(raw) {
-  const h = isObj(raw) && CONDITIONS[raw.condition] ? raw : null;
-  return h ? { condition: h.condition, day: int(h.day, 1, 60, 1), days: int(h.days, 1, 60, 1), stage: oneOf(h.stage, Object.keys(STAGES), 'peak') } : null;
+  const h = isObj(raw) && isCondition(raw.condition) ? raw : null;
+  if (!h) return null;
+  const hours = Number(h.baseHours);
+  const prog = Number(h.progress);
+  let baseHours;
+  let progress;
+  if (Number.isFinite(hours) && hours > 0 && h.progress !== null && h.progress !== '' && Number.isFinite(prog)) {
+    baseHours = Math.min(24 * 30, Math.max(1, hours));
+    progress = Math.min(0.999999, Math.max(0, prog));
+  } else {
+    const days = int(h.days, 1, 60, 1);
+    const dayN = int(h.day, 1, days, 1);
+    baseHours = Object.prototype.hasOwnProperty.call(HOURS_OF, h.condition) ? HOURS_OF[h.condition] : days * 24;
+    const stage = oneOf(h.stage, Object.keys(STAGES), 'peak');
+    progress = Math.min(0.999999, Math.max((dayN - 1) / days, STAGE_FROM[stage]));
+  }
+  return { condition: h.condition, stage: stageOf(progress), progress, baseHours, onsetAt: isoOrNull(h.onsetAt), ...illnessDays(progress, baseHours) };
 }
 
 /** What each top-level key of the first activation JSON holds: 'text', 'hours' (0 to 336), or a list of options. */
@@ -422,6 +456,8 @@ function normalizeEngineBody(raw) {
     lastExercise: exerciseOrNull(o.lastExercise),
     postWorkoutThirstUntil: isoOrNull(o.postWorkoutThirstUntil),
     postWorkoutHungerUntil: isoOrNull(o.postWorkoutHungerUntil),
+    lastNightSleepHours: o.lastNightSleepHours != null && Number.isFinite(Number(o.lastNightSleepHours)) && Number(o.lastNightSleepHours) >= 0 ? nonNeg(o.lastNightSleepHours, 48, 2) : null,
+    overtrainedAt: isoOrNull(o.overtrainedAt),
   };
 }
 
@@ -477,6 +513,10 @@ function normalizeEngine(raw) {
     bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
     bladderToldAt: isoOrNull(raw.bladderToldAt),
     cycleNote: isObj(raw.cycleNote) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.cycleNote.phase) && isoOrNull(raw.cycleNote.at) ? { phase: raw.cycleNote.phase, at: isoOrNull(raw.cycleNote.at) } : null,
+    immuneUntil: day(raw.immuneUntil),
+    headacheDay: day(raw.headacheDay),
+    allergyDay: day(raw.allergyDay),
+    healthNote: /** @type {any} */ (note(raw.healthNote, 'key')),
   };
 }
 
