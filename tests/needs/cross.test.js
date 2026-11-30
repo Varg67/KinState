@@ -52,13 +52,13 @@ test('CONFIRM: lastChatActivityAt is set only by the first activation; 45 min la
   assert.equal(last.needs.solitude.value, 100);
 });
 
-test('CONFIRM: with no refills, over 24 h of 15-min runs only Energy, Solitude and Mental ever go up', () => {
+test('CONFIRM: with no refills, over 24 h of 15-min runs only Energy, Solitude, Mental and (in the opening chat) Social go up', () => {
   const { runs } = track(24);
   const ups = {};
   for (let i = 1; i < runs.length; i += 1) {
     for (const [id, v] of Object.entries(runs[i].engine.values)) if (v > runs[i - 1].engine.values[id] + 1e-9) ups[id] = true;
   }
-  assert.deepEqual(Object.keys(ups).sort(), ['energy', 'mental', 'solitude']);
+  assert.deepEqual(Object.keys(ups).sort(), ['energy', 'mental', 'social', 'solitude']);
   const last = runs[runs.length - 1];
   inRange(assert, last.engine.values);
   // what 24 h without refills leaves (whole values, as the screen shows them)

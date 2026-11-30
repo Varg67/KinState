@@ -25,7 +25,7 @@ test('desire rateOf by hand: libido × age × cycle × alcohol, clamp', () => {
   approx(assert, r({ libido: 'low', age: 65 }, { phase: 'period' }), 0.63, 1e-9);
   approx(assert, r(M35, { phase: 'fertile' }), 4.2, 1e-9);
   approx(assert, r(M35, { state: eng({ alcoholUnits: 1 }) }), 3.6, 1e-9, 'buzzed ×1.2');
-  approx(assert, r(M35, { state: eng({ alcoholUnits: 4 }) }), 3, 1e-9, 'drunk: no change');
+  approx(assert, r(M35, { state: eng({ alcoholUnits: 4 }) }), 1.8, 1e-9, 'drunk ×0.6');
   approx(assert, r({ libido: 'high', age: 25 }, { phase: 'fertile' }), 8, 1e-9, '8.05 → 8');
   assert.equal(r({ libido: 'none' }), 0);
   assert.equal(r(M35, { asleep: true }), 0);
@@ -54,9 +54,9 @@ test('desire simulate: 1 h, the night is paused, 12 h, refractory, chunking', ()
   const v = { desire: 20, energy: 80, hygiene: 80, thirst: 80, mental: 50, fun: 50 }; const s = eng();
   applyIntimacy({ values: v, state: s, profile: prof(M35), at: D(AT) });
   assert.equal(s.refractoryUntil, '2026-11-29T18:00:00.000Z');
-  // the intimacy left soilState 'sweaty': the Desire brake ×0.6 applies after the refractory period
+  // the intimacy left soilState 'sweaty', which no longer brakes Desire: the full 3 / h after the refractory period
   const x = sim({ values: { desire: v.desire }, state: s, profile: prof(M35), from: D(AT), to: D('2026-11-29T19:00:00Z') });
-  approx(assert, x.values.desire, 100 - 1.8, 1e-6);
+  approx(assert, x.values.desire, 100 - 3, 1e-6);
   const base = { values: { desire: 100 }, state: eng(), profile: prof(), tz: SP };
   const from = D('2026-11-29T10:04:00Z'); const to = D('2026-11-30T10:04:00Z');
   const one = simulate({ ...base, from, to, health: null });

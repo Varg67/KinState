@@ -79,7 +79,7 @@ function renderRefills(v, needId, n, t) {
 }
 
 function renderTold(v, kin, need, n, t) {
-  const max = n.updatesMax === null ? '' : ` of ${n.updatesMax} at most`;
+  const max = n.updatesMax === null ? '' : n.updatesToday > n.updatesMax ? ` (${n.updatesMax} at most, plus one urgent note)` : ` of ${n.updatesMax} at most`;
   return [
     h('h2', { class: 'section-title' }, `What ${kin.name} was told`),
     n.told

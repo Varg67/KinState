@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { rateOf, simulate, nextChanges, applyFunActivity, applyIntimacy, mentalBodyFactor } from '../../src/core/engine.js';
 import { factOf } from '../../src/core/needs.js';
 import { bodyNote } from '../../src/core/notes.js';
-import { SP, UTC, prof, eng, D, H, mom, approx, sim, chunked, allNeeds, inRange } from './_helpers.js';
+import { SP, UTC, prof, eng, D, H, mom, approx, sim, chunked, allNeeds, inRange, mBody } from './_helpers.js';
 
 const r = (p, extra) => -rateOf('fun', mom(p, extra)).perHour;
 const AT = '2026-11-29T15:00:00Z';
@@ -61,7 +61,7 @@ test('applyFunActivity: an engagement that gives nothing should not use up the s
 test('fun side effects and cross-links: intimacy +15; < 15 strains Mental +0.15', () => {
   const v = { fun: 90, desire: 0 }; applyIntimacy({ values: v, state: eng(), profile: prof(), at: D(AT) });
   assert.equal(v.fun, 100);
-  approx(assert, mentalBodyFactor({ values: { fun: 14 }, state: eng() }, 0), 1.15, 1e-9);
+  approx(assert, mentalBodyFactor({ values: { fun: 14 }, state: eng() }, 0), mBody(0.15), 1e-9);
 });
 
 test('fun bands, nextChanges, bodyNote and Maslow', () => {

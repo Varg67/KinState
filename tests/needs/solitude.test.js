@@ -6,7 +6,7 @@ import { rateOf, simulate, nextChanges, mentalBodyFactor, applyFunActivity } fro
 import { factOf } from '../../src/core/needs.js';
 import { bodyNote } from '../../src/core/notes.js';
 import { startingValues } from '../../src/core/bootstrap.js';
-import { SP, UTC, prof, eng, D, mom, approx, sim, chunked, allNeeds, inRange } from './_helpers.js';
+import { SP, UTC, prof, eng, D, mom, approx, sim, chunked, allNeeds, inRange, mBody } from './_helpers.js';
 
 const AT = '2026-11-29T15:00:00Z';
 const chat = (minAgo, mode = 'text', tone = 'casual', extra = {}) => eng({ lastChatActivityAt: new Date(D(AT).getTime() - minAgo * 60000).toISOString(), socialMode: mode, socialTone: tone, ...extra });
@@ -52,7 +52,7 @@ test('solitude at the first activation: interacting drains from 85, alone rises 
 });
 
 test('solitude cross-links: < 15 strains Mental +0.25 and halves fun in a social event', () => {
-  approx(assert, mentalBodyFactor({ values: { solitude: 14 }, state: eng() }, 0), 1.25, 1e-9);
+  approx(assert, mentalBodyFactor({ values: { solitude: 14 }, state: eng() }, 0), mBody(0.25), 1e-9);
   assert.equal(applyFunActivity({ values: { fun: 0, solitude: 14 }, state: eng(), engagement: 'mild', duration: 'short', inSocialEvent: true, at: D(AT) }), 5);
 });
 

@@ -16,7 +16,7 @@ export const NEEDS = [
   { id: 'bladder', label: 'Bladder', icon: 'bladder', facts: ['Needs the bathroom', 'Needs to go badly', 'At the limit'] },
   { id: 'hygiene', label: 'Hygiene', icon: 'hygiene', facts: ['Needs a shower', 'Feeling dirty', 'Smelly'] },
   { id: 'fun', label: 'Fun', icon: 'fun', facts: ['Needs a distraction', "Restless, hasn't done anything fun in a while", 'Seriously bored, craving something engaging'] },
-  { id: 'social', label: 'Social', icon: 'social', facts: ['Wants company', "Misses people, hasn't had real company in a while", 'Feeling isolated'] },
+  { id: 'social', label: 'Social', icon: 'social', facts: ['Wants company', 'Craving warm, genuine company', 'Feeling isolated'] },
   { id: 'solitude', label: 'Solitude', icon: 'solitude', facts: ['Could use some quiet space', 'Socially drained, needs alone time', 'Overstimulated, really needs to be alone'] },
   { id: 'mental', label: 'Mental', icon: 'mental', facts: ['Head feels a bit tired, could use a short break', 'Mentally drained, hard to concentrate', "Mentally fried, can't focus or process much right now"] },
   { id: 'desire', label: 'Desire', icon: 'desire', facts: ['Desire a bit high', 'High desire', 'Very high desire'] },
@@ -57,10 +57,29 @@ export function bandOf(value) {
   return 'strong';
 }
 
-/** What a need's band says ("Fine" for the top band, never sent to the Kin). */
-export function factOf(needId, value) {
+const BAND_RANK = { ok: 0, mild: 1, moderate: 2, strong: 3 };
+
+/**
+ * The band with a deadband on the way back up: it falls at once (49 / 29 / 14) but rises only `deadband` points past
+ * the edge (strong to moderate at 18, moderate to mild at 33, mild to ok at 53), so a value wobbling around an edge
+ * does not flip what the Kin is told on every check.
+ * @param {number} value @param {Band} [prevBand] @param {number} [deadband]
+ * @returns {Band}
+ */
+export function bandWithHysteresis(value, prevBand = 'ok', deadband = 3) {
+  const v = uiVal(value);
+  const raw = bandOf(v);
+  if (!(prevBand in BAND_RANK) || BAND_RANK[raw] >= BAND_RANK[prevBand]) return raw;
+  let b = prevBand;
+  if (b === 'strong' && v >= 15 + deadband) b = 'moderate';
+  if (b === 'moderate' && v >= 30 + deadband) b = 'mild';
+  if (b === 'mild' && v >= 50 + deadband) b = 'ok';
+  return b;
+}
+
+/** What a need's band says ("Fine" for the top band, never sent to the Kin). `band` defaults to the value's own. */
+export function factOf(needId, value, band = bandOf(value)) {
   const need = needOf(needId);
-  const band = bandOf(value);
   if (!need || band === 'ok') return 'Fine';
   return need.facts[{ mild: 0, moderate: 1, strong: 2 }[band]];
 }

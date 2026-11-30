@@ -356,17 +356,17 @@ test('F8 dirt fades at 12 h; dirty after sweaty restarts the clock', () => {
   assert.equal(s2.soilSince, iso(t0 + 3 * H));
 });
 
-test('F8 soil vs the Desire brake (×0.6) and the hygiene note: both end with the expiry', () => {
+test('F8 sweat does not brake Desire; the hygiene note ends with the expiry', () => {
   const t0 = D('2026-11-29T12:00:00Z').getTime();
   const s = eng();
   const v = { hygiene: 90, desire: 80, energy: 90, mental: 90 };
   applyHygiene({ values: v, state: s, action: 'sweaty', at: D(iso(t0)) });
   const p = prof({ libido: 'medium', age: 35 });
   const a = simulate({ values: v, state: s, from: D(iso(t0)), to: D(iso(t0 + 4 * H)), profile: p, tz: UTC, health: null });
-  approx(assert, 80 - a.values.desire, 3 * 0.6 * 4, 1e-6, 'braked while sweaty');
+  approx(assert, 80 - a.values.desire, 3 * 4, 1e-6, 'sweat alone does not brake');
   assert.equal(toldFact('hygiene', a.values.hygiene, a.state), 'Sweaty from exertion');
   const b = simulate({ values: a.values, state: a.state, from: D(iso(t0 + 4 * H)), to: D(iso(t0 + 5 * H)), profile: p, tz: UTC, health: null });
-  approx(assert, a.values.desire - b.values.desire, 3, 1e-6, 'no brake once dry');
+  approx(assert, a.values.desire - b.values.desire, 3, 1e-6, 'no brake once dry either');
   assert.equal(toldFact('hygiene', b.values.hygiene, b.state), 'Fine');
 });
 
