@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.5.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -191,7 +191,18 @@ const CONDITIONS = {
   allergy: 'An allergy attack',
   headache: 'A bad headache',
 };
+function isCondition(c) {
+  return typeof c === 'string' && Object.prototype.hasOwnProperty.call(CONDITIONS, c);
+}
 const STAGES = { start: 'Starting', peak: 'At its peak', recovery: 'Getting better' };
+const STAGE_FROM = { start: 0, peak: 0.2, recovery: 0.7 };
+function stageOf(progress) {
+  return progress >= STAGE_FROM.recovery ? 'recovery' : progress >= STAGE_FROM.peak ? 'peak' : 'start';
+}
+function illnessDays(progress, baseHours) {
+  const days = Math.max(1, Math.round(baseHours / 24));
+  return { day: Math.min(days, Math.floor((progress * baseHours) / 24) + 1), days };
+}
 const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '' };
 
 const MOODS = ['fine', 'happy', 'content', 'playful', 'flirty', 'affectionate', 'confident', 'focused', 'inspired', 'energized', 'relieved', 'bored', 'tense', 'anxious', 'sad', 'lonely', 'irritated', 'angry', 'jealous', 'embarrassed', 'guilty', 'scared', 'uncomfortable', 'dazed'];
@@ -204,7 +215,7 @@ function moodLine(mood) {
   const about = { myself: 'themself', 'my body': 'the body', 'the person': 'you' }[mood.about] || mood.about;
   return `${word}, about ${about}`;
 }
-return { NEEDS, NEED_IDS, needOf, BANDS, clampValue, uiVal, bandOf, bandWithHysteresis, factOf, bandWords, squaresOf, ALCOHOL_NOTES, alcoholStateOf, CONDITIONS, STAGES, CYCLE_PHASES, MOODS, MOOD_ABOUT, moodLine };
+return { NEEDS, NEED_IDS, needOf, BANDS, clampValue, uiVal, bandOf, bandWithHysteresis, factOf, bandWords, squaresOf, ALCOHOL_NOTES, alcoholStateOf, CONDITIONS, isCondition, STAGES, STAGE_FROM, stageOf, illnessDays, CYCLE_PHASES, MOODS, MOOD_ABOUT, moodLine };
 });
 
 __def("src/core/prompts.js", function () {
@@ -342,7 +353,7 @@ return { KIN_ASK_LIMIT, BOOTSTRAP_KEYS, askedKeys, buildBootstrapQuestion, BOOTS
 });
 
 __def("src/core/state.js", function () {
-const { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampValue } = __req("src/core/needs.js");
+const { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampValue, stageOf, illnessDays, isCondition } = __req("src/core/needs.js");
 
 
 const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
@@ -493,9 +504,26 @@ function normalizeAway(raw) {
   return { from: isoOrNull(raw.from), to: isoOrNull(raw.to), toldAt: isoOrNull(raw.toldAt), items, alsoSent: list(raw.alsoSent).map((x) => oneLine(x, 60)).filter(Boolean).slice(0, 6) };
 }
 
+const HOURS_OF = { headache: 8, allergy: 12 };
+
 function normalizeHealth(raw) {
-  const h = isObj(raw) && CONDITIONS[raw.condition] ? raw : null;
-  return h ? { condition: h.condition, day: int(h.day, 1, 60, 1), days: int(h.days, 1, 60, 1), stage: oneOf(h.stage, Object.keys(STAGES), 'peak') } : null;
+  const h = isObj(raw) && isCondition(raw.condition) ? raw : null;
+  if (!h) return null;
+  const hours = Number(h.baseHours);
+  const prog = Number(h.progress);
+  let baseHours;
+  let progress;
+  if (Number.isFinite(hours) && hours > 0 && h.progress !== null && h.progress !== '' && Number.isFinite(prog)) {
+    baseHours = Math.min(24 * 30, Math.max(1, hours));
+    progress = Math.min(0.999999, Math.max(0, prog));
+  } else {
+    const days = int(h.days, 1, 60, 1);
+    const dayN = int(h.day, 1, days, 1);
+    baseHours = Object.prototype.hasOwnProperty.call(HOURS_OF, h.condition) ? HOURS_OF[h.condition] : days * 24;
+    const stage = oneOf(h.stage, Object.keys(STAGES), 'peak');
+    progress = Math.min(0.999999, Math.max((dayN - 1) / days, STAGE_FROM[stage]));
+  }
+  return { condition: h.condition, stage: stageOf(progress), progress, baseHours, onsetAt: isoOrNull(h.onsetAt), ...illnessDays(progress, baseHours) };
 }
 
 const FACT_SCHEMA = {
@@ -613,6 +641,8 @@ function normalizeEngineBody(raw) {
     lastExercise: exerciseOrNull(o.lastExercise),
     postWorkoutThirstUntil: isoOrNull(o.postWorkoutThirstUntil),
     postWorkoutHungerUntil: isoOrNull(o.postWorkoutHungerUntil),
+    lastNightSleepHours: o.lastNightSleepHours != null && Number.isFinite(Number(o.lastNightSleepHours)) && Number(o.lastNightSleepHours) >= 0 ? nonNeg(o.lastNightSleepHours, 48, 2) : null,
+    overtrainedAt: isoOrNull(o.overtrainedAt),
   };
 }
 
@@ -665,6 +695,10 @@ function normalizeEngine(raw) {
     bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
     bladderToldAt: isoOrNull(raw.bladderToldAt),
     cycleNote: isObj(raw.cycleNote) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.cycleNote.phase) && isoOrNull(raw.cycleNote.at) ? { phase: raw.cycleNote.phase, at: isoOrNull(raw.cycleNote.at) } : null,
+    immuneUntil: day(raw.immuneUntil),
+    headacheDay: day(raw.headacheDay),
+    allergyDay: day(raw.allergyDay),
+    healthNote: /** @type {any} */ (note(raw.healthNote, 'key')),
   };
 }
 
@@ -1603,7 +1637,7 @@ const { h } = __req("src/screen/dom.js");
 const { THEMES } = __req("src/core/state.js");
 const { APP_VERSION } = __req("src/core/constants.js");
 
-const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: ten needs and the cycle, with sleep on the schedule of the Kin’s profile. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Not yet in this version: what the Kin eats, drinks or does in the chat, health, and the Kin’s day while you are away. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, and the last mood. The chat is never kept.';
+const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: ten needs, health (a rare cold, flu or upset stomach, headaches, allergy flares) and the cycle, with sleep on the schedule of the Kin’s profile. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Not yet in this version: what the Kin eats, drinks or does in the chat, and the Kin’s day while you are away. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, and the last mood. The chat is never kept.';
 
 function themePicker(v) {
   const pickTheme = (ev) => { v.ui.applyTheme(ev.target.value); v.store.saveSettings({ theme: ev.target.value }); };
@@ -1699,7 +1733,7 @@ function renderCondition(entry) {
   const rows = [];
   if (entry.health) {
     const x = entry.health;
-    rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}, day ${x.day} of ${x.days}. ${STAGES[x.stage]}.` }));
+    rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}${x.days > 1 ? `, day ${x.day} of ${x.days}` : ''}. ${STAGES[x.stage]}.` }));
   }
   if (entry.cycle) {
     const c = entry.cycle;
@@ -1752,4 +1786,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.4.0
+// end of KinState screen 0.5.0

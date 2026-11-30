@@ -5,7 +5,7 @@ import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, b
 import { startingValues, NOT_READ_START } from './bootstrap.js';
 import { askedKeys } from './prompts.js';
 import { factRank, FINE } from './notes.js';
-import { dayKey, nextQuarter } from './time.js';
+import { dayKey, nextQuarter, daysBetween } from './time.js';
 import { normalizeEntry } from './state.js';
 import { uiVal, bandWithHysteresis } from './needs.js';
 
@@ -18,7 +18,7 @@ const DESIRE_START = 100; // a Desire that appears later (the libido was none) s
 export function emptyEngine() {
   return {
     at: null, values: {}, asleep: false, awakeOverride: false, awakeOverrideUntil: null, sceneWakeAt: null, bedtimeDelayMin: 0, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
-    awakeSince: null, lastSleepHours: null, lastSleepQuality: null, zeroEnergySince: null,
+    awakeSince: null, lastSleepHours: null, lastNightSleepHours: null, lastSleepQuality: null, zeroEnergySince: null,
     lastMealAt: null, lastFood: '', mealProfile: null, mealProfileUntil: null, stuffedUntil: null, starvingSince: null,
     dailyIntake: 0, dayTrackedMin: 0, lastBalanceStep: null,
     lastDrinkAt: null, lastDrink: '', caffeineAt: null, caffeineLoan: 0, caffeineCrashAt: null, caffeineDosesSinceSleep: 0,
@@ -30,8 +30,9 @@ export function emptyEngine() {
     inSocialSince: null, lastChatActivityAt: null, socialMode: 'none', socialTone: 'none', intimateComfort: false, lowSolitudeSince: null,
     cognitiveMode: 'ordinary', lowMentalSince: null,
     refractoryUntil: null, highDesireSince: null,
-    lastExercise: null, postWorkoutThirstUntil: null, postWorkoutHungerUntil: null,
+    lastExercise: null, postWorkoutThirstUntil: null, postWorkoutHungerUntil: null, overtrainedAt: null,
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null,
+    immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
   };
 }
 
@@ -39,10 +40,11 @@ export function emptyEngine() {
  * The entry at `now`: the needs moved on by the time passed since the engine last ran. An entry without an engine
  * record (a hand-made file, the harness's scenes) starts from the values it shows, at `now`.
  * @param {Entry} entry
- * @param {{ profile: Profile, tz: string, now: Date }} options
+ * Health moves on with the time passed (and, with `kinId`, the daily draws run): the entry carries the new health.
+ * @param {{ profile: Profile, tz: string, now: Date, kinId?: string|null }} options
  * @returns {Entry}
  */
-export function advance(entry, { profile, tz, now }) {
+export function advance(entry, { profile, tz, now, kinId = null }) {
   const ids = needIdsFor(profile);
   const hadEngine = Boolean(entry.engine);
   const engine = entry.engine ? { ...emptyEngine(), ...entry.engine } : { ...emptyEngine(), at: now.toISOString(), asleep: isAsleep(now, profile, tz) };
@@ -51,26 +53,33 @@ export function advance(entry, { profile, tz, now }) {
     const known = engine.values[id] ?? (entry.needs[id] ? entry.needs[id].value : undefined);
     values[id] = known ?? (id === 'desire' ? DESIRE_START : START_VALUE);
   }
+  // A stored day more than a day ahead of now (a damaged file, or a clock that once jumped forward) is not believed:
+  // the forward-only day turns would otherwise never run again. The same for an immunity far past its 21 days.
+  const today = dayKey(now, tz);
+  if (engine.day && daysBetween(today, engine.day) > 1) engine.day = null;
+  if (engine.immuneUntil && daysBetween(today, engine.immuneUntil) > 22) engine.immuneUntil = null;
   const from = engine.at && Date.parse(engine.at) < now.getTime() ? new Date(engine.at) : now;
-  const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health });
+  const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health, kinId });
+  const health = run.health;
   const state = { ...engine, ...run.state };
   const asleep = from.getTime() < now.getTime() || hadEngine ? Boolean(state.asleep) : isAsleep(now, profile, tz);
   const cycle = cycleOn(now, profile, tz);
   if (asleep && state.sleepQuality === null) {
     state.sleepQuality = bedtimeQuality({
-      values: run.values, health: entry.health, phase: cycle && cycle.phase, profile,
+      values: run.values, health, phase: cycle && cycle.phase, profile,
       caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits, at: now,
     });
   }
 
-  const today = dayKey(now, tz);
-  const newDay = engine.day !== today;
+  // Only forward: a clock that went back does not start the day's counts again.
+  const newDay = !engine.day || today > engine.day;
+  const day = run.state.day && run.state.day > today ? run.state.day : today;
   const inWorkSchedule = !asleep && isWorking(now, profile, tz);
   const moment = {
-    asleep, sleepQuality: state.sleepQuality ?? 1, values: run.values, health: entry.health,
+    asleep, sleepQuality: state.sleepQuality ?? 1, values: run.values, health,
     phase: cycle && cycle.phase, profile, state, at: now, tz, inWorkSchedule,
   };
-  const next = nextChanges({ values: run.values, state, now, profile, tz, health: entry.health });
+  const next = nextChanges({ values: run.values, state, now, profile, tz, health });
 
   /** @type {Object<string, NeedState>} */
   const needs = {};
@@ -97,10 +106,11 @@ export function advance(entry, { profile, tz, now }) {
     ...entry,
     phase: 'tracking',
     needs,
+    health,
     cycle,
     tellsToday: newDay ? 0 : entry.tellsToday,
     nextCheckAt: nextQuarter(now).toISOString(),
-    engine: { ...state, at: now.toISOString(), values: run.values, asleep, day: today },
+    engine: { ...state, at: now.toISOString(), values: run.values, asleep, day },
   };
 }
 
@@ -166,10 +176,10 @@ export function waitingLines(entry) {
 /**
  * Start tracking (the screen's Start tracking): the bootstrap answers, health and body state become the entry.
  * @param {Entry} entry  in the bootstrap phase
- * @param {{ profile: Profile, tz: string, now: Date }} options
+ * @param {{ profile: Profile, tz: string, now: Date, kinId?: string|null }} options
  * @returns {Entry}
  */
-export function startTracking(entry, { profile, tz, now }) {
+export function startTracking(entry, { profile, tz, now, kinId = null }) {
   const b = entry.bootstrap;
   const at = b && b.at && Date.parse(b.at) <= now.getTime() ? b.at : now.toISOString();
   const values = {};
@@ -208,5 +218,5 @@ export function startTracking(entry, { profile, tz, now }) {
     ...fresh,
     needs,
     engine: { ...emptyEngine(), ...(b ? b.body : {}), at, values },
-  }, { profile, tz, now });
+  }, { profile, tz, now, kinId });
 }

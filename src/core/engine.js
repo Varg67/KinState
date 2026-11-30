@@ -1,9 +1,10 @@
 // One engine for the ten needs: each need computes its deterministic hourly rate from the profile, body state, health,
 // cycle and sleep, and time passes in 5-minute steps so sleep/wake boundaries, midnight rollovers, alcohol clearance,
 // caffeine loan crashes, interaction holdovers and exhaustion pass-outs are caught accurately. Pure: no Node.
-import { NEEDS, CONDITIONS, CYCLE_PHASES, bandOf, factOf, uiVal, alcoholStateOf } from './needs.js';
-import { zonedParts, minutesOfDay, clockMinutes, dayKey, daysBetween } from './time.js';
+import { NEEDS, CONDITIONS, CYCLE_PHASES, bandOf, factOf, uiVal, alcoholStateOf, isCondition } from './needs.js';
+import { zonedParts, minutesOfDay, clockMinutes, dayKey, daysBetween, startOfDay } from './time.js';
 import { oneLine } from './state.js';
+import { INFECTIONS, dailyHealth, healthRolls, lifestyleFlags, recoverySpeed, advanceHealth, immuneUntilAfter, headacheTriggers, maybeHeadache, maybeAllergy } from './health.js';
 
 /** @import { Profile, Engine } from './state.js' */
 
@@ -96,7 +97,8 @@ const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const timesText = (m) => `× ${round(m)}`;
 const rateText = (n) => `${round(n, 1)} / h`;
-const strength = (mult, stage) => 1 + (mult - 1) * (STAGE_STRENGTH[stage] ?? 1);
+const stageStrength = (stage) => (Object.prototype.hasOwnProperty.call(STAGE_STRENGTH, stage) ? STAGE_STRENGTH[stage] : 1);
+const strength = (mult, stage) => 1 + (mult - 1) * stageStrength(stage);
 
 const activeUntil = (iso, atMs) => Boolean(iso && atMs < Date.parse(iso));
 
@@ -162,8 +164,8 @@ export function mentalBodyFactor(m, atMs) {
   let sum = 0;
   if (val('bladder') < 15) sum += 0.40;
   if (isHungover(s, atMs)) sum += 0.40;
-  if (m.health && HEALTH_MENTAL_DELTA[m.health.condition]) {
-    sum += HEALTH_MENTAL_DELTA[m.health.condition] * (STAGE_STRENGTH[m.health.stage] ?? 1);
+  if (m.health && isCondition(m.health.condition) && HEALTH_MENTAL_DELTA[m.health.condition]) {
+    sum += HEALTH_MENTAL_DELTA[m.health.condition] * stageStrength(m.health.stage);
   }
   if (val('energy') < 30) sum += 0.30;
   if ((s.alcoholUnits || 0) >= 2.0) sum += 0.30;
@@ -226,6 +228,7 @@ export function rateOf(id, m) {
   const val = (k) => (m.values && m.values[k] !== undefined ? uiVal(m.values[k]) : 70);
   const hungover = isHungover(s, atMs);
   const alcState = alcoholStateOf(s.alcoholUnits || 0, hungover);
+  const sick = m.health && isCondition(m.health.condition) ? m.health : null;
 
   // 3. Energy asleep
   if (id === 'energy' && m.asleep) {
@@ -365,7 +368,7 @@ export function rateOf(id, m) {
     if (val('energy') < 15) applyBrake('Energy below 15', 0.2);
     else if (val('energy') < 30) applyBrake('Energy below 30', 0.5);
     if (val('mental') < 25) applyBrake('Mental below 25', 0.5);
-    if (m.health) applyBrake(CONDITIONS[m.health.condition], strength(SICK_DESIRE, m.health.stage));
+    if (sick) applyBrake(CONDITIONS[sick.condition], strength(SICK_DESIRE, sick.stage));
     if (alcState === 'Very drunk') applyBrake('Very drunk', 0.3);
     else if (alcState === 'Drunk') applyBrake('Drunk', 0.6);
     else if (hungover) applyBrake('Hungover', 0.3);
@@ -430,16 +433,16 @@ export function rateOf(id, m) {
   } else if (id === 'social') {
     const pMult = PERSONALITY_SOCIAL[m.profile.personality] ?? 1.0;
     if (pMult !== 1) apply(m.profile.personality === 'introvert' ? 'Introvert' : 'Extrovert', pMult);
-    if (m.health && ['cold', 'flu', 'stomach'].includes(m.health.condition)) {
-      apply(CONDITIONS[m.health.condition], strength(SICK_SOCIAL, m.health.stage));
+    if (sick && ['cold', 'flu', 'stomach'].includes(sick.condition)) {
+      apply(CONDITIONS[sick.condition], strength(SICK_SOCIAL, sick.stage));
     } else if (val('energy') < 20) {
       apply('Energy below 20', 0.5);
     }
   }
 
-  if (m.health) {
-    const effect = (HEALTH_EFFECTS[m.health.condition] || {})[id];
-    if (effect) apply(CONDITIONS[m.health.condition], strength(effect, m.health.stage));
+  if (sick) {
+    const effect = HEALTH_EFFECTS[sick.condition][id];
+    if (effect) apply(CONDITIONS[sick.condition], strength(effect, sick.stage));
   }
   const cycle = m.phase && (CYCLE_EFFECTS[m.phase] || {})[id];
   if (cycle) apply(CYCLE_PHASES[m.phase], cycle);
@@ -754,6 +757,8 @@ export function applyExercise({ values, state, intensity, focus = 'general', at,
     values.mental = round(clamp(values.mental + EXERCISE_MENTAL * mentalGainMult(snapshot, state), 0, 100), 6);
   }
   state.lastExercise = { at: at.toISOString(), intensity, focus: EXERCISE_FOCUSES.includes(focus) ? focus : 'general' };
+  // Overtraining (spec 12.2, rule 2): an intense workout started with Energy under 25 raises the health risks.
+  if (intensity === 'intense' && snapshot.energy !== undefined && uiVal(snapshot.energy) < 25) state.overtrainedAt = at.toISOString();
   return true;
 }
 
@@ -873,15 +878,46 @@ function activeCaffeineCrashRate(state, t, dt) {
 }
 
 /**
- * Lets time pass from `from` to `to` in 5-minute steps with full IEEE-754 float precision inside the loop.
- * @param {{ values: Object<string, number>, state: Partial<Engine>, from: Date, to: Date, profile: Profile, tz: string,
- *   health: { condition: string, stage: string }|null }} input
- * @returns {{ values: Object<string, number>, state: Partial<Engine>, events: Event[] }}
+ * The work of each new calendar day, run at the midnight rollover inside simulate's step loop, once per day crossed
+ * and in order: a Kin away for 3 days gets 3 turns. Later subsystems (cycle, physical, relationships) add their daily
+ * step here. Mutates `state`; returns the health after the day's draw.
  */
-export function simulate({ values: start, state: start2, from, to, profile, tz, health }) {
+function newDay({ day, state, health, profile, kinId, at }) {
+  // 1. The 5-step energy balance of the day that ended (partial days under 18 h tracked are skipped).
+  const intake = state.dailyIntake || 0;
+  let balance = null;
+  if ((state.dayTrackedMin || 0) >= 18 * 60) {
+    balance = computeDailyBalance(intake, profile);
+    state.lastBalanceStep = balance;
+  }
+  state.dailyIntake = 0;
+  state.dayTrackedMin = 0;
+  // 2. Health: the one passive draw of the day (only for a real run: projections pass no kinId and draw nothing). An
+  //    illness drawn now is dated from the start of the day (`at`), whatever minute the run crossed midnight at.
+  if (!kinId) return health;
+  const flags = lifestyleFlags({ state, atMs: at.getTime(), balance, intake });
+  return dailyHealth({ kinId, day, health, immuneUntil: state.immuneUntil, profile, flags, at });
+}
+
+/**
+ * Lets time pass from `from` to `to` in 5-minute steps with full IEEE-754 float precision inside the loop.
+ * `health` evolves on the way (a record with `baseHours`; an old static one stays as it is) and comes back updated.
+ * With `kinId`, the daily health draws run too, deterministic per Kin and day; without it (nextChanges' look ahead,
+ * many tests) nothing is drawn, so a projection can never make the Kin ill.
+ * @param {{ values: Object<string, number>, state: Partial<Engine>, from: Date, to: Date, profile: Profile, tz: string,
+ *   health: { condition: string, stage: string }|null, kinId?: string|null }} input
+ * @returns {{ values: Object<string, number>, state: Partial<Engine>, events: Event[], health: object|null }}
+ */
+export function simulate({ values: start, state: start2, from, to, profile, tz, health: startHealth = null, kinId = null }) {
   const values = { ...start };
   const state = { ...start2 };
   const events = [];
+  let health = startHealth || null;
+  let rolls = null;
+  const rollsOf = (day) => {
+    if (!rolls || rolls.day !== day) rolls = { day, ...healthRolls(kinId, day) };
+    return rolls;
+  };
   const ids = Object.keys(values);
   const end = Math.min(to.getTime(), from.getTime() + MAX_GAP_H * 3600e3);
   const phases = new Map();
@@ -890,7 +926,10 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     if (!phases.has(k)) { const c = cycleOn(d, profile, tz); phases.set(k, c ? c.phase : null); }
     return phases.get(k);
   };
-  let curDay = state.day || dayKey(from, tz);
+  // The day the engine last ran in; one more than a day after `from` is not believed (see advance), so the
+  // forward-only turns below can never freeze.
+  const fromDay = dayKey(from, tz);
+  let curDay = state.day && daysBetween(fromDay, state.day) <= 1 ? state.day : fromDay;
 
   for (let t = from.getTime(); t < end; t += STEP_MS) {
     const dt = Math.min(STEP_MS, end - t);
@@ -898,13 +937,10 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     const mid = new Date(t + dt / 2);
     const stepDay = dayKey(mid, tz);
 
-    // Midnight rollover for dailyIntake -> 5-step energy balance (skips partial days < 18h tracked)
-    if (stepDay !== curDay) {
-      if ((state.dayTrackedMin || 0) >= 18 * 60) {
-        state.lastBalanceStep = computeDailyBalance(state.dailyIntake || 0, profile);
-      }
-      state.dailyIntake = 0;
-      state.dayTrackedMin = 0;
+    // Midnight rollover: every day crossed gets its daily work, in order.
+    // Only forward: a clock that went back never runs an already-processed day again.
+    if (stepDay > curDay) {
+      health = newDay({ day: stepDay, state, health, profile, kinId, at: startOfDay(mid, tz) });
       curDay = stepDay;
     }
     state.dayTrackedMin = (state.dayTrackedMin || 0) + Math.round(dt / 60000);
@@ -1006,6 +1042,9 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
         }
       }
 
+      // Last night's main sleep, for health: only a sleep on the profile's schedule (a collapse that ran into the night
+      // became one); a daytime collapse from exhaustion or a nap in the chat is not a night's sleep.
+      if (state.sleepSource === 'schedule') state.lastNightSleepHours = round(sleptMin / 60, 2);
       if (!nap) state.lastSleepQuality = state.sleepQuality ?? state.lastSleepQuality ?? null;
       state.sleepQuality = null;
       state.sleepSince = null;
@@ -1081,11 +1120,42 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     } else {
       state.bladderZeroSince = null;
     }
+
+    // Health moves on: the illness's progress, then (healthy, in a real run) the day's one headache and allergy check.
+    if (health) {
+      const speed = recoverySpeed({ asleep, state, values, health, atMs: t + dt });
+      const moved = advanceHealth(health, hours, speed);
+      if (moved.cured && INFECTIONS.indexOf(health.condition) >= 0 && kinId) state.immuneUntil = immuneUntilAfter(kinId, stepDay);
+      health = moved.health;
+    } else if (kinId) {
+      const at = new Date(t + dt);
+      const atMs = t + dt;
+      if (state.headacheDay !== stepDay) {
+        const triggers = headacheTriggers({ asleep, state, atMs });
+        if (triggers) {
+          state.headacheDay = stepDay;
+          const overtraining = Boolean(state.overtrainedAt) && atMs - Date.parse(state.overtrainedAt) <= 72 * 3600e3;
+          health = maybeHeadache({ rolls: rollsOf(stepDay), triggers, overtraining, profile, at });
+        }
+      }
+      if (!health && profile.allergies && state.allergyDay !== stepDay && minutesOfDay(mid, tz) >= rollsOf(stepDay).allergyAtMin) {
+        state.allergyDay = stepDay;
+        health = maybeAllergy({ rolls: rollsOf(stepDay), profile, at });
+      }
+    }
+  }
+
+  // A run that ends right on (or just past) midnight turns the day now, so the next run never skips that day's work.
+  if (end > from.getTime() && dayKey(new Date(end), tz) > curDay) {
+    const endDay = dayKey(new Date(end), tz);
+    health = newDay({ day: endDay, state, health, profile, kinId, at: startOfDay(new Date(end), tz) });
+    curDay = endDay;
   }
 
   for (const id of ids) values[id] = round(values[id], 6);
   if (state.caffeineLoan) state.caffeineLoan = round(state.caffeineLoan, 6);
-  return { values, state, events };
+  state.day = curDay;
+  return { values, state, events, health };
 }
 
 /** A sleep that ends: "Slept 7 h 30 min" with what it gave Energy. */
@@ -1122,6 +1192,8 @@ const CAN_RECOVER = new Set(['energy', 'solitude', 'mental']);
  * The next band change of each need if nothing external refills it (sleep and solo quiet time do): { text, at } or null.
  * Fix G5: updates `from[id] = Math.min(from[id], r)` on each step so post-sleep drops are never missed.
  */
+// The look ahead is a projection: it passes no kinId (no draws) and drops the health each step returns, so the illness
+// stays as it is now for the 48 h and nothing it works out is ever saved.
 export function nextChanges({ values, state, now, profile, tz, health }) {
   const out = {};
   const ids = Object.keys(values);

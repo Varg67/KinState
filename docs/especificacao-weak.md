@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 5 · 30 nov 2026** · o código é o KinState 0.4.0 (https://github.com/Varg67/KinState)
+**Versão 6 · 30 nov 2026** · o código é o KinState 0.5.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,19 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.4 O que mudou na versão 6 (KinState 0.5.0, Fase 3a)
+
+Saúde que evolui com o tempo e a virada do dia dentro do motor. O detalhe está em `docs/mudancas-fase3a.md` e na seção 7.
+
+| Mudança | Status |
+|---|---|
+| Virada da meia-noite dentro do `simulate()`: um turno diário por dia passado, em ordem, até 14 dias fora (corrige FASE3-B5) | Feito |
+| Sorteios diários determinísticos (`mulberry32` + FNV-1a de `kinId:dia:canal`) | Feito |
+| Saúde evolui (início → pico → recuperação), com chance diária calibrada (um episódio a cada ~83 dias com imunidade normal) e imunidade de 14–21 dias depois de uma infecção | Feito |
+| Dor de cabeça e crise de alergia com checagem diária; a dor de cabeça fica adormecida até a leitura do chat | Feito (em uso na Fase 4) |
+| Nota `[health]` (`--key health --ttl 2`, plano B sem lápide), só enquanto doente; renovação não conta no limite diário | Feito |
+| Remédio, contágio em cena, cuidado e regras cruzadas com Físico e Relações | Fase 4 / 3d |
 
 ### 0.3 O que mudou na versão 5 (KinState 0.4.0, Fase 2)
 
@@ -242,7 +255,7 @@ A v1 supunha que o app "acorda" quando chega uma mensagem. O Clotheskin, já tes
 
 - Se alguma faixa mudou, sai um `kin tell` por tema (`body`, `health`, `cycle`, `away`). A nota é renovada antes do prazo vencer, como o Clotheskin faz com a roupa.
 - **Como está no código (0.2.0):** ainda não se sabe se uma nota nova com a mesma `--key` substitui a anterior (seção 12.1). Por isso cada nota é completa: a do corpo lista **tudo** o que está fora do OK agora, não só o que mudou. Quando tudo volta ao OK depois de uma nota, sai `[body, 9:40 PM] Nothing pressing: every need is fine.`
-- **Prazos:** `body` dura 3 h, `cycle` 24 h; as duas são renovadas 30 min antes de vencer, enquanto ainda houver algo a dizer. A renovação não conta no teto diário. O teto conta só a necessidade que **causou** a nota; uma necessidade no teto ainda aparece na nota que outra causou.
+- **Prazos:** `body` dura 3 h, `health` 2 h, `cycle` 24 h; as três são renovadas 30 min antes de vencer, enquanto ainda houver algo a dizer. A renovação não conta no teto diário. O teto conta só a necessidade que **causou** a nota; uma necessidade no teto ainda aparece na nota que outra causou.
 - Consequência: o Kin fica sabendo de uma mudança **até 15 minutos depois** dela. A UI diz isso ("At the 9:00 PM check") em vez de "with your message".
 - Custo: 96 execuções por dia, cada uma com uma leitura. Isso gasta créditos do usuário mesmo com o app pausado, e a UI precisa deixar claro.
 
@@ -571,20 +584,32 @@ Foco e fôlego cognitivo, não humor nem sono. Cai **3,5/h** acordado (sensível
 
 ## 7. Saúde
 
+**Como está no código (Fase 3a):** `src/core/health.js`, chamado de dentro do `simulate()` (`src/core/engine.js`). Calibrado pelo modelo da auditoria (`docs/specs-and-audits/audit/agent3/test_subsystems.mjs`, `testSubsystem2Health`) e conferido por `tests/health.test.js`.
+
 | Condição | Duração (tempo real) | Efeitos |
 |---|---|---|
-| Resfriado | 3 a 5 dias | Energia ×1,3 |
-| Gripe | 5 a 7 dias | Energia ×1,6, Fome ×0,6, Diversão ×1,3 |
-| Estômago | 1 a 2 dias | Recarga da Fome ×0,5, Sede ×1,5, Bexiga ×1,5 |
-| Alergia | Crises de horas | Energia ×1,2 (a alergia nasce na ficha) |
+| Resfriado (`cold`) | 3 a 5 dias (72 h + sorteio × 48 h) | Energia ×1,3, Mental +0,15 |
+| Gripe (`flu`) | 5 a 7 dias (120 h + sorteio × 48 h) | Energia ×1,6, Fome ×0,6, Sede ×1,2, Higiene ×1,25, Diversão ×1,3, Mental +0,40 |
+| Estômago (`stomach`) | 1 a 2 dias (24 h + sorteio × 24 h) | Recarga da Fome ×0,5, Sede ×1,5, Bexiga ×1,5 |
+| Alergia (`allergy`) | 6 a 18 h | Energia ×1,2 (só com alergias na ficha) |
+| Dor de cabeça (`headache`) | 4 a 12 h | Energia ×1,15, Mental +0,35, recarga da Diversão ×0,6 |
 
-Mecânicas, inspiradas no Healthcare Redux:
+Em qualquer condição: Desejo ×0,3, sono ×0,8; nas infecções (`cold/flu/stomach`), Social ×0,5. Estágios: início (efeitos ×0,5), pico (×1,0), recuperação (×0,5).
 
-- **Exposição:** um evento no chat, um sorteio diário com chance baixa ou contágio do usuário.
-- **Imunidade na ficha** (proposta): fraca ×1,5 na chance e ×1,3 na duração; forte ×0,6 e ×0,8.
-- **Três estágios:** início (efeitos ×0,5, contagioso), pico (×1,0) e recuperação (×0,5).
-- **Viral ou bacteriana:** a viral passa sozinha; a bacteriana piora sem antibiótico.
-- **Morte desligada.**
+- **Progresso monotônico:** cada doença tem `progress` de 0 a 1, avançado a cada passo de 5 min: `progress += horas × recoverySpeed / baseHours`. Início `< 0,20`, pico `< 0,70`, recuperação até 1 (cura). O estágio sai do progresso, então nunca volta atrás.
+- **`recoverySpeed`:** ×1,3 com cuidado (dormindo, ou em descanso quieto com Sede ≥ 50); ×0,7 com abuso (≥ 0,8 unidade de álcool, Energia zerada, 20 h ou mais acordado, treino moderado/intenso nas últimas 3 h da doença); senão ×1,0. Abuso vence cuidado.
+- **Sorteio diário (infecções):** uma vez por virada de dia, dentro do `simulate()`: `pDiário = 0,016 × imunidade × min(3, estilo de vida) × (0,8 com rotina ativa)`. Imunidade: fraca ×1,5 na chance e ×1,25 na duração; normal ×1; forte ×0,6 e ×0,8. Mistura: resfriado 55 %, estômago 25 %, gripe 20 %. Resultado medido: ~4,4 episódios/ano (um a cada ~83 dias) na imunidade normal; no pior caso (fraca + dívida de sono + maus hábitos + overtraining), um a cada ~36 dias.
+- **Estilo de vida** (do dia que terminou, só com campos que o motor já guarda): dívida de sono = o sono principal da última noite (o da agenda da ficha; um desmaio de exaustão durante o dia ou um cochilo não contam) teve menos de 6 h (×2); maus hábitos = balanço do dia em superávit forte, ou déficit forte **com refeições registradas**, ou bebida pesada (pico ≥ 3,5 unidades ou ressaca nas últimas 24 h) (×1,5); overtraining = treino intenso começado com Energia < 25 nas últimas 72 h (×1,4); rotina ativa = treino moderado/intenso nas últimas 72 h (×0,8).
+- **Sem sorteio** durante uma infecção (resfriado, gripe, estômago), nem por **14 a 21 dias** depois de curar resfriado, gripe ou estômago (`immuneUntil`). Dor de cabeça ou alergia não impedem o sorteio: uma infecção sorteada as substitui. O dia consome sempre os mesmos sorteios, na mesma ordem, seja qual for o estado.
+- **Dor de cabeça:** uma checagem por dia, no primeiro momento (acordado) em que houver um gatilho: desidratação (Sede < 30 há 3 h, com uma bebida vista nas últimas 24 h), o sono principal da última noite teve menos de 5 h, sobrecarga mental intensa (cena de esforço intenso, ou trabalho focado com Mental < 15 há 1 h) ou queda do café em curso. Chance 20 %, +25 % por gatilho a mais, ×1,4 com overtraining, teto 60 %. **Na prática, a dor de cabeça fica adormecida até a leitura em cena (Fase 4):** todo gatilho depende de algo que só o chat ou a primeira ativação informam (uma bebida vista, um café, uma cena de esforço, um treino, ou uma noite curta informada na primeira pergunta); com a agenda da ficha e sem leitura do chat, nenhum dispara.
+- **Alergia:** só com alergias na ficha; uma checagem por dia num horário sorteado entre 08:00 e 22:00, chance 3 % (uma crise a cada ~1 mês).
+- **Noite de sono (`lastNightSleepHours`):** só conta o sono da agenda da ficha (um desmaio que entra na janela de sono vira sono da agenda e conta). Limitações aceitas: um desmaio que ainda está abaixo de 35 de Energia quando a janela de sono acaba não atualiza o valor; e uma primeira ativação feita durante o sono principal deixa o valor vazio até a próxima noite da agenda.
+- **Dia guardado no futuro:** um `day` mais de 1 dia à frente de agora (arquivo estragado ou relógio que pulou pra frente) não vale e volta pra hoje, assim as viradas e os contadores do dia nunca congelam; uma imunidade mais de 22 dias à frente também é descartada.
+- **Determinismo:** todo sorteio usa `mulberry32(fnv1a("kinId:dia:health"))` (`src/core/rng.js`). O mesmo Kin no mesmo dia tira sempre o mesmo resultado, não importa quantas execuções ou "Update status" houver. N dias offline rodam N viradas, em ordem (corrige o `[FASE3-B5]`), **até 14**: o motor não simula mais de 14 dias de uma vez (`MAX_GAP_H`), e os dias além disso não têm sorteio. As viradas só andam pra frente: um relógio que volta não roda de novo um dia já processado (nem o balanço do dia). Uma doença sorteada na virada é datada da meia-noite daquele dia, em qualquer minuto que a execução tenha cruzado a meia-noite. A previsão da próxima faixa (`nextChanges`) não sorteia nem salva nada: a doença fica parada durante a projeção.
+- **Registro:** `status.json` guarda `health = { condition, stage, progress, baseHours, onsetAt, day, days }` (`day`/`days` saem de `progress × baseHours`, pra tela). O registro antigo (`{ condition, day, days, stage }`, da 0.4.0 e da primeira ativação) é migrado na leitura: duração = `days` (8 h pra dor de cabeça, 12 h pra alergia) e progresso onde `day` e `stage` o põem.
+- **Nota ao Kin:** `kin tell --key health --ttl 2`, só enquanto doente, com palavras fixas (condição, dia, estágio e sintomas físicos objetivos), por exemplo `[health] A cold (day 2 of 4), at its peak: runny nose, blocked nose, sneezing, low energy.` Sai quando muda condição, estágio ou dia, e de novo 30 min antes do prazo vencer; a renovação da mesma nota não conta em `tellsToday`. Ao curar, não sai nota nenhuma: a última vence sozinha em até 2 h (plano B, sem nota de "limpeza" `--ttl 1`). Segue a chave `tellBody` como as outras.
+
+**Ainda não (dependem da leitura em cena, Fase 4):** exposição em cena (chuva, contágio, comida suspeita, alérgeno), remédio e cuidado em cena (`× 0,5` nos sintomas por 4–6 h e a nota `(symptoms currently eased by medication)`), a autonomia fora da tela no pico (ficar em casa), e os cruzamentos da seção 12.2 da especificação de refinamento com Físico e Relacionamentos. Fora da weak: doenças bacterianas, crônicas, lesões, vacinas, consultas.
 
 Pra versão completa: doenças crônicas, lesões, emergências, complicações da gravidez, vacinas, consultas, diagnóstico e DSTs no mesmo modelo de estágios.
 

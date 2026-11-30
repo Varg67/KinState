@@ -8,7 +8,7 @@ import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
 import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildMoodQuestion, buildCorrection } from '../src/core/prompts.js';
 import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readMood } from '../src/core/mood.js';
-import { bodyNote, cycleNote, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS } from '../src/core/notes.js';
+import { bodyNote, cycleNote, healthNote, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS } from '../src/core/notes.js';
 import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking } from '../src/core/tracker.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
@@ -120,13 +120,13 @@ async function attachedKin(ctx, id, entry) {
 
 async function check(ctx, who, entry) {
   const now = ctx.clock();
-  const moved = advance({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now });
+  const moved = advance({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now, kinId: who.id });
   return tellAndRead(ctx, who, moved, entry, now);
 }
 
 async function track(ctx, who, entry) {
   const now = ctx.clock();
-  const started = startTracking({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now });
+  const started = startTracking({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now, kinId: who.id });
   return tellAndRead(ctx, who, started, entry, now);
 }
 
@@ -141,18 +141,20 @@ async function tellAndRead(ctx, who, moved, base, now) {
 }
 
 /**
- * Sends body and cycle notes if allowed (`settings.tellBody`).
+ * Sends the body, health and cycle notes if allowed (`settings.tellBody`), in that order.
  * @param {Ctx} ctx @param {Who} who @param {Entry} entry @param {Date} now
  * @returns {Promise<Entry>}
  */
 async function tellNotes(ctx, who, entry, now) {
   const engine = /** @type {import('../src/core/state.js').Engine} */ (entry.engine);
   const body = bodyNote({ needs: entry.needs, note: engine.bodyNote, bladderToldAt: engine.bladderToldAt, engine, now, tz: ctx.tz });
+  const health = healthNote({ health: entry.health, note: engine.healthNote, now });
   const cycle = cycleNote({ cycle: entry.cycle, note: engine.cycleNote, now });
-  if (!body && !cycle) return entry;
+  // Healthy again: the last health note is forgotten (it lapses by itself), so the next illness is told at once.
+  let e = !entry.health && engine.healthNote ? { ...entry, engine: { ...engine, healthNote: null } } : entry;
+  if (!body && !cycle && !health) return e;
   const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
-  if (!settings.ok || !settings.value.tellBody) return entry;
-  let e = entry;
+  if (!settings.ok || !settings.value.tellBody) return e;
   if (body && await tell(ctx, who, body.text, BODY_KEY, BODY_TTL_HOURS)) {
     const needs = { ...e.needs };
     for (const id of body.changed) {
@@ -172,12 +174,16 @@ async function tellNotes(ctx, who, entry, now) {
       needs,
       tellsToday: e.tellsToday + 1,
       engine: {
-        ...engine,
+        .../** @type {any} */ (e.engine),
         bodyNote: { text: body.text, at: now.toISOString() },
         bladderToldAt: bladderTold ? now.toISOString() : engine.bladderToldAt,
         alcoholTold: body.alcoholTold || engine.alcoholTold,
       },
     };
+  }
+  if (health && await tell(ctx, who, health.text, HEALTH_KEY, HEALTH_TTL_HOURS)) {
+    // A renewal of the same note keeps it alive: it is not a new note, so it does not count in tellsToday.
+    e = { ...e, tellsToday: e.tellsToday + (health.changed ? 1 : 0), engine: { .../** @type {any} */ (e.engine), healthNote: { key: health.key, at: now.toISOString() } } };
   }
   if (cycle && await tell(ctx, who, cycle.text, CYCLE_KEY, CYCLE_TTL_HOURS)) {
     e = { ...e, tellsToday: e.tellsToday + 1, engine: { .../** @type {any} */ (e.engine), cycleNote: { phase: cycle.phase, at: now.toISOString() } } };
