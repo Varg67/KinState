@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -1727,4 +1727,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.2.0
+// end of KinState screen 0.3.0

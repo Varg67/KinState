@@ -1,6 +1,6 @@
 # KinState: como instalar e atualizar no Kindroid
 
-Este arquivo é gerado por `npm run build` (`scripts/build-install.mjs`): não edite à mão. Versão do app: **0.2.0**.
+Este arquivo é gerado por `npm run build` (`scripts/build-install.mjs`): não edite à mão. Versão do app: **0.3.0**.
 
 > **Antes de instalar:** esta versão ainda não lê o que o Kin faz em cena (comer, beber, tomar banho). As barras só
 > descem, e as notas ao Kin vão piorando com o tempo. Serve para testar a instalação, a primeira ativação, as notas e o
@@ -113,13 +113,13 @@ Apply the files now. If a file fails to copy, report its path and the exact erro
 Now reopen these files from the Workshop project, not from GitHub, and report: the run entry, screen entry and schedule in kin.json; the value of APP_VERSION in src/core/constants.js; and the exact last line of screen/app.js. Then open the screen in Workshop preview.
 ```
 
-**Resposta certa:** `node main.js`, `screen/index.html`, `*/15 * * * *`; `APP_VERSION` = `0.2.0`; última linha `// end of KinState screen 0.2.0`. Outra última linha: o `screen/app.js` foi cortado na cópia (repita o passo 4 só com ele).
+**Resposta certa:** `node main.js`, `screen/index.html`, `*/15 * * * *`; `APP_VERSION` = `0.3.0`; última linha `// end of KinState screen 0.3.0`. Outra última linha: o `screen/app.js` foi cortado na cópia (repita o passo 4 só com ele).
 
 ### 6. Testar dentro do Kindroid
 
 1. Apps → **Waiting for you** → **Allow** (o app lê o chat, por isso espera a sua permissão).
 2. Configurações do app → **Kins** → marque o Kin.
-3. Abra a tela. Em **Settings**, no fim, aparece "KinState 0.2.0".
+3. Abra a tela. Em **Settings**, no fim, aparece "KinState 0.3.0".
 4. Preencha a ficha do Kin (**Profile**): horário de sono, libido, ciclo. A ficha decide o sono e as taxas.
 5. Aperte **Ask** e espere as respostas. Depois, **Start tracking**.
 6. Deixe chegar uma execução a cada 15 minutos sem apertar nada: o "Last read" muda sozinho.

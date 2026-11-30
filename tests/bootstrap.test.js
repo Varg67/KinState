@@ -111,3 +111,11 @@ test('bootstrapRecord builds all 10 needs, marks missing keys retrying, and shif
   const shifted = readAnswer('{"bathroom_h": 1}', { keys: ['bathroom_h'], shiftH: 0.25 });
   assert.equal(shifted.bathroom_h, 0.75);
 });
+
+test('the first-activation question is the one in the spec (section 5.4), word for word', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { BOOTSTRAP_QUESTION } = await import('../src/core/prompts.js');
+  const spec = readFileSync(new URL('../docs/especificacao-weak.md', import.meta.url), 'utf8');
+  const block = spec.split('### 5.4 Template combinado')[1].split('```')[1].trim();
+  assert.equal(BOOTSTRAP_QUESTION, block);
+});

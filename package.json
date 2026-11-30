@@ -1,6 +1,6 @@
 {
   "name": "kinstate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Kindroid app: a Kin's body over real time (hunger, thirst, energy and seven more needs, and the cycle), told to the Kin as plain facts, and its own mood, shown to you as a mirror.",
   "type": "module",
   "private": true,

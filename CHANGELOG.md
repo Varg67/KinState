@@ -1,0 +1,46 @@
+# Changelog
+
+O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
+
+## 0.3.0 · 30 nov 2026
+
+### Novo
+- **10 necessidades:** entram Solitude (espaço sozinho, o espelho do Social) e Mental (foco e fôlego cognitivo).
+- **A primeira pergunta virou JSON**, no formato do mood: diretiva fora da história, uma linha. Diversão, Mental e saúde
+  passam a ser perguntados, e `full_meal` separa a última refeição do último lanche.
+- **Álcool** em unidades (tolerância, estômago vazio, embriaguez, ressaca) e **cafeína** com doses decrescentes e uma
+  queda 4 h depois.
+- **Ficha ampliada:** idade, apetite, hábito de beber água, tolerância ao álcool, tipo de sono, organização, tédio,
+  turno de trabalho, carga e resiliência mental.
+- Notas ao Kin mais concretas ("starving (20, last ate 7 h ago)").
+- Funções de recarga (refeição, bebida, banho, diversão, conversa, intimidade), prontas e testadas para a leitura em
+  cena, que ainda não existe.
+
+### Corrigido (três auditorias necessidade por necessidade: 155 testes de lógica, em `tests/needs/`)
+- O Kin que dizia estar acordado dentro do horário de sono ficava acordado a noite toda; agora vale por 2 h.
+- Um cochilo informado na primeira pergunta durava até 8 h; agora cerca de 1,5 h no total.
+- "Suado" e "sujo" nunca saíam e freavam o Desejo para sempre; agora saem depois de 4 h e 12 h. Suor novo, intimidade
+  ou um acidente reiniciam o relógio.
+- O despertar por exaustão comparava 34,999… com 35; agora olha o valor mostrado.
+- Café tomado dormindo criava uma "dívida" de energia.
+- O banho enchia a Bexiga.
+- Suor tirava −18 da Higiene (a primeira pergunta usava −20).
+- `freshen_up` limpava "sujo" mas não "suado".
+- Uma atividade que não divertia gastava o crédito da sessão de diversão.
+- Turno noturno era cortado na meia-noite.
+- O hábito de beber água da ficha não mudava nada; agora multiplica a Sede (também na estimativa inicial).
+- A queda do café durante um cochilo: a parte dormida é absorvida pelo sono, o resto é sentido depois de acordar,
+  espalhado (antes podia cair inteira em 5 minutos).
+- Depois de desmaiar de exaustão, sobrava o prazo do "acordado" no arquivo.
+
+### Ainda falta
+- A leitura do que o Kin faz em cena: sem ela, Fome, Sede e Bexiga só descem, e Solitude fica em 100.
+
+## 0.2.0 · 29 nov 2026
+- A execução no Kindroid: `kin.json`, `main.js`, a primeira ativação, o motor a cada 15 minutos, as notas ao Kin
+  (`kin tell`) e o mood (`kin ask`, só para a pessoa).
+- O dev harness roda o programa de verdade no navegador.
+- `COMO-INSTALAR.md` gerado a partir dos imports.
+
+## 0.1.0 · 28 nov 2026
+- A tela: Status, detalhe da necessidade, enquanto você estava fora, ficha do Kin e primeira ativação.
