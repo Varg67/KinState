@@ -23,7 +23,7 @@ if (cmd === 'files' && args[0] === 'get') {
 } else if (cmd === 'ask') {
   if (opt.askFails) { process.stderr.write(`kin: ${opt.askFails}\n`); process.exit(3); }
   const prompt = args[args.length - 1];
-  const answer = prompt.startsWith('Reply with only these lines') ? opt.lines : opt.mood;
+  const answer = prompt.includes('so the tracker can initialize') ? opt.bootstrap : opt.mood;
   // The answer leaves in two writes, split inside a 3-byte character (a curly quote): it must still be read whole.
   const buf = Buffer.from(answer, 'utf8');
   const cut = buf.indexOf(Buffer.from('’')) + 1 || 1;

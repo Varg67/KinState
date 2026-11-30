@@ -2,22 +2,26 @@
 // question from a script, kin tell, and a clock. Used by the program tests; the dev harness has its own in the browser.
 import { promptKind } from '../../src/core/prompts.js';
 
-export const LINES = [
-  'Last food eaten: pasta with chicken | Hours ago: 3 | Portion: normal',
-  'Last drink: iced coffee | Hours ago: 1 | Amount consumed: glass | Type: caffeinated',
-  'Main sleep: 6 h | Main sleep ended: 4 h ago | Sleep quality: okay | Naps since: 0 h total',
-  'Last bathroom: 1.5 hours ago',
-  'Last shower: 26 hours ago | Since then: ordinary activity',
-  'Last social interaction with someone other than the user: 5 hours ago | Time spent: long',
-  'Current sexual desire: low',
-].join('\n');
+export const BOOTSTRAP_JSON = JSON.stringify({
+  full_meal: { h: 3, portion: 'normal' },
+  food: { name: 'pasta with chicken', h: 3, portion: 'normal', profile: 'balanced' },
+  drink: { name: 'iced coffee', h: 1, amount: 'glass', type: 'caffeinated', alcohol: 'none' },
+  sleep: { state: 'awake', slept_h: 6, ended_h: 4, quality: 'okay', naps_h: 0 },
+  bathroom_h: 1.5,
+  hygiene: { shower_h: 26, since: 'ordinary' },
+  social: { state: 'alone', h: 1, mode: 'none', tone: 'none' },
+  fun: 'okay',
+  mental: 'fresh',
+  desire: 'low',
+  health: 'healthy',
+});
 export const MOOD = '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again"}';
 
 export function fakeKindroid({ kins = [{ id: 'k1', name: 'Bianca' }], settings = {}, profile = {}, now = '2026-11-29T00:10:00Z' } = {}) {
   const files = new Map();
   files.set('settings.json', JSON.stringify({ kinId: 'k1', tz: 'America/Sao_Paulo', tellBody: true, profiles: { k1: profile }, ...settings }));
   const calls = [];
-  const answers = { bootstrap: [LINES], again: ['Current sexual desire: low'], mood: [MOOD] };
+  const answers = { bootstrap: [BOOTSTRAP_JSON], again: ['{"desire":"low"}'], mood: [MOOD] };
   let clock = new Date(now);
   const kin = {
     async get(path) {

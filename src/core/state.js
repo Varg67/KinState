@@ -20,6 +20,7 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {{ text: string, at: string|null }|null} told what the Kin was last told about this need, and when
  * @property {number} updatesToday how many times the Kin was told about this need today
  * @property {number|null} updatesMax the daily cap for this need
+ * @property {number} lastChargedRank highest band rank (0..3) charged in the current downward episode
  */
 /** @typedef {{ at: string|null, until: string|null, kind: string, what: string, note: string, event: boolean }} AwayItem */
 /**
@@ -47,60 +48,115 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @typedef {object} Bootstrap
  * @property {string|null} at when the first question was answered: every "hours ago" counts from it
  * @property {{ need: string, answer: string, start: number|null, retrying: boolean, asked: boolean }[]} answers what the screen shows
- * @property {Object<string, object>} facts what was read from each line (FACT_SCHEMA)
+ * @property {string[]} waiting top-level JSON keys waiting to be asked again
+ * @property {Object<string, any>} facts what was read from each JSON key (FACT_SCHEMA)
  * @property {(Refill & { need: string })[]} recent the refills the answers tell of, for the need detail
- * @property {{ caffeineAt: string|null, alcoholAt: string|null }} body
+ * @property {{ condition: string, day: number, days: number, stage: string }|null} health initial health read from bootstrap
+ * @property {Partial<Engine>} body initial engine state read from bootstrap
  */
 /**
  * The engine's own record (spec, section 2: the last value and when, worked out again at every run). Values keep
  * their decimals here; `needs[id].value` is the whole number the screen shows.
  * @typedef {object} Engine
- * @property {string|null} at when the values were worked out
+ * @property {string|null} at
  * @property {Object<string, number>} values
  * @property {boolean} asleep
- * @property {number|null} sleepQuality of the night in progress, worked out at bedtime
+ * @property {boolean} awakeOverride
+ * @property {string|null} awakeOverrideUntil the first activation's "awake" inside the sleep window holds only until then
+ * @property {string|null} sceneWakeAt a nap from the first activation ends here
+ * @property {'schedule'|'scene'|'exhaustion'|null} sleepSource
+ * @property {number|null} sleepQuality
  * @property {string|null} sleepSince
  * @property {number|null} sleepStartEnergy
- * @property {string|null} bladderZeroSince
- * @property {string|null} caffeineAt the last caffeinated drink known (it makes the night worse for 6 hours)
+ * @property {string|null} awakeSince
+ * @property {number|null} lastSleepHours
+ * @property {string|null} zeroEnergySince
+ * @property {string|null} lastMealAt
+ * @property {string} lastFood
+ * @property {'sugary'|'balanced'|'rich'|null} mealProfile
+ * @property {string|null} mealProfileUntil
+ * @property {string|null} stuffedUntil
+ * @property {string|null} starvingSince
+ * @property {number} dailyIntake
+ * @property {number} dayTrackedMin
+ * @property {'strong_deficit'|'mild_deficit'|'balanced'|'mild_surplus'|'strong_surplus'|null} lastBalanceStep
+ * @property {string|null} lastDrinkAt
+ * @property {string} lastDrink
+ * @property {string|null} caffeineAt
+ * @property {number} caffeineLoan
+ * @property {string|null} caffeineCrashAt
+ * @property {number} caffeineDosesSinceSleep
  * @property {string|null} alcoholAt
- * @property {string|null} day the person's calendar day of the daily counts ("2026-11-28")
- * @property {{ text: string, at: string }|null} bodyNote the last body note told to the Kin
- * @property {string|null} bladderToldAt the last note that spoke of the bladder
- * @property {{ phase: string, at: string }|null} cycleNote the last cycle note told to the Kin
+ * @property {number} alcoholUnits
+ * @property {number} alcoholPeakUnits
+ * @property {string|null} alcoholDehydrateUntil
+ * @property {string|null} hungoverUntil
+ * @property {string} alcoholTold
+ * @property {string|null} dehydratedSince
+ * @property {string|null} bladderZeroSince
+ * @property {string|null} lastShowerAt
+ * @property {'clean'|'sweaty'|'dirty'} soilState
+ * @property {string|null} soilSince when the Kin got sweaty or dirty (sweat dries after 4 h, dirt fades after 12 h)
+ * @property {string|null} boringUntil
+ * @property {string|null} lowFunSince
+ * @property {{ credited: number, updatedAt: string|null }|null} funSession
+ * @property {string|null} lastSocialAt
+ * @property {string|null} lowSocialSince
+ * @property {{ credited: number, updatedAt: string|null }|null} socialSession
+ * @property {string|null} inSocialSince
+ * @property {string|null} lastChatActivityAt
+ * @property {'none'|'text'|'call'|'in_person'|'group'} socialMode
+ * @property {'none'|'warm'|'casual'|'tense'} socialTone
+ * @property {boolean} intimateComfort
+ * @property {string|null} lowSolitudeSince
+ * @property {'quiet_rest'|'ordinary'|'focused_work'|'intense_strain'} cognitiveMode
+ * @property {string|null} lowMentalSince
+ * @property {string|null} refractoryUntil
+ * @property {string|null} highDesireSince
+ * @property {string|null} day
+ * @property {{ text: string, at: string }|null} bodyNote
+ * @property {string|null} bladderToldAt
+ * @property {{ phase: string, at: string }|null} cycleNote
  */
 
 export const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
 
-/** The profile's choices (spec, section 11). The first of each list is not the default: see PROFILE_DEFAULTS. */
+/** The profile's choices. The first of each list is not the default: see PROFILE_DEFAULTS. */
 export const CHOICES = {
   socialRoutine: ['low', 'medium', 'high'],
   personality: ['introvert', 'neutral', 'extrovert'],
+  boredom: ['easygoing', 'normal', 'restless'],
+  workLoad: ['light', 'moderate', 'heavy'],
+  cognitiveResilience: ['sensitive', 'normal', 'resilient'],
+  appetite: ['light', 'normal', 'big-eater'],
+  hydration: ['hydrated', 'normal', 'forgets-to-drink'],
+  alcoholTolerance: ['doesnt-drink', 'lightweight', 'average', 'high-tolerance'],
+  sleepTrait: ['light-sleeper', 'normal', 'deep-sleeper'],
+  neatness: ['relaxed', 'normal', 'neat'],
   immunity: ['weak', 'normal', 'strong'],
   fertility: ['lower', 'usual', 'higher'],
   libido: ['none', 'low', 'medium', 'high'],
   relation: ['friend', 'partner', 'family', 'other'],
-  away: ['faithful', 'open', 'single'],
-};
-export const TRAITS = {
-  'big-eater': 'Big eater · hunger drops × 1.25',
-  'light-sleeper': 'Light sleeper · sleep counts × 0.85',
-  neat: 'Neat · cleaning counts as fun',
 };
 
 /**
  * What KinState knows about one Kin.
- * @typedef {{ sleepFrom: string, sleepTo: string, workFrom: string, workTo: string, socialRoutine: string,
- *   personality: string, hobbies: string[], traits: string[], immunity: string, allergies: string, cycle: boolean,
- *   cycleLength: number, lastPeriod: string|null, pill: boolean, fertility: string, libido: string, relation: string,
- *   away: string, bladderAccidents: boolean }} Profile
+ * @typedef {{ age: number, sleepFrom: string, sleepTo: string, sleepTrait: string, workFrom: string, workTo: string,
+ *   workLoad: string, cognitiveResilience: string, socialRoutine: string, personality: string, boredom: string,
+ *   appetite: string, hydration: string, alcoholTolerance: string, neatness: string, immunity: string,
+ *   allergies: string, cycle: boolean, cycleLength: number, lastPeriod: string|null, pill: boolean, fertility: string,
+ *   libido: string, relation: string, bladderAccidents: boolean }} Profile
  */
 /** @type {Profile} */
 export const PROFILE_DEFAULTS = {
-  sleepFrom: '23:00', sleepTo: '07:00', workFrom: '09:00', workTo: '18:00',
-  socialRoutine: 'medium', personality: 'neutral', hobbies: [], traits: [], immunity: 'normal', allergies: '',
+  age: 28,
+  sleepFrom: '23:00', sleepTo: '07:00', sleepTrait: 'normal',
+  workFrom: '09:00', workTo: '18:00', workLoad: 'moderate', cognitiveResilience: 'normal',
+  socialRoutine: 'medium', personality: 'neutral', boredom: 'normal',
+  appetite: 'normal', hydration: 'normal', alcoholTolerance: 'average', neatness: 'normal',
+  immunity: 'normal', allergies: '',
   cycle: false, cycleLength: 28, lastPeriod: null, pill: false, fertility: 'usual',
-  libido: 'medium', relation: 'friend', away: 'faithful', bladderAccidents: false,
+  libido: 'medium', relation: 'friend', bladderAccidents: false,
 };
 
 /**
@@ -126,8 +182,21 @@ const int = (v, min, max, def) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def;
 };
+const nonNeg = (v, max = 1e6, decimals = 6) => {
+  const n = Number(v);
+  if (v === null || v === '' || !Number.isFinite(n)) return 0;
+  const clamped = Math.min(max, Math.max(0, n));
+  const f = 10 ** decimals;
+  return Math.round(clamped * f) / f;
+};
 const clock = (v, def) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : def);
-const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) ? v : null);
+function day(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const [y, m, d] = v.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (!Number.isFinite(dt.getTime())) return null;
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d ? v : null;
+}
 const list = (v) => (Array.isArray(v) ? v : []);
 
 // ------------------------------------------------------------ settings.json
@@ -136,17 +205,22 @@ const list = (v) => (Array.isArray(v) ? v : []);
 export function normalizeProfile(raw) {
   const p = isObj(raw) ? raw : {};
   const d = PROFILE_DEFAULTS;
+  const legacyTraits = list(p.traits);
   /** @type {any} */
   const out = {
+    age: int(p.age, 18, 99, d.age),
     sleepFrom: clock(p.sleepFrom, d.sleepFrom), sleepTo: clock(p.sleepTo, d.sleepTo),
     workFrom: clock(p.workFrom, d.workFrom), workTo: clock(p.workTo, d.workTo),
-    hobbies: list(p.hobbies).map((x) => oneLine(x, 40)).filter(Boolean).slice(0, 8),
-    traits: list(p.traits).filter((t, i, a) => TRAITS[t] && a.indexOf(t) === i),
     allergies: oneLine(p.allergies, 80),
     cycle: p.cycle === true, cycleLength: int(p.cycleLength, 21, 40, d.cycleLength), lastPeriod: day(p.lastPeriod),
     pill: p.pill === true, bladderAccidents: p.bladderAccidents === true,
   };
-  for (const [key, options] of Object.entries(CHOICES)) out[key] = oneOf(p[key], options, d[key]);
+  for (const [key, options] of Object.entries(CHOICES)) {
+    let def = d[key];
+    if (key === 'appetite' && !p.appetite && legacyTraits.includes('big-eater')) def = 'big-eater';
+    if (key === 'sleepTrait' && !p.sleepTrait && legacyTraits.includes('light-sleeper')) def = 'light-sleeper';
+    out[key] = oneOf(p[key], options, def);
+  }
   return out;
 }
 
@@ -182,12 +256,13 @@ function normalizeNeed(raw) {
   return {
     value: Math.round(clampValue(n.value)),
     rate: Number.isFinite(Number(n.rate)) && n.rate !== null && n.rate !== '' ? Math.max(0, Number(n.rate)) : null,
-    factors: list(n.factors).filter(isObj).map((f) => ({ label: oneLine(f.label, 60), value: oneLine(f.value, 20) })).filter((f) => f.label).slice(0, 8),
+    factors: list(n.factors).filter(isObj).map((f) => ({ label: oneLine(f.label, 60), value: oneLine(f.value, 20) })).filter((f) => f.label).slice(0, 16),
     next: textAt(n.next),
     recent: list(n.recent).filter(isObj).map(refill).filter((r) => r.what).slice(0, 5),
     told: textAt(n.told),
     updatesToday: int(n.updatesToday, 0, 999, 0),
     updatesMax: n.updatesMax == null ? null : int(n.updatesMax, 0, 999, 0),
+    lastChargedRank: int(n.lastChargedRank, 0, 3, 0),
   };
 }
 
@@ -214,31 +289,120 @@ function normalizeAway(raw) {
   return { from: isoOrNull(raw.from), to: isoOrNull(raw.to), toldAt: isoOrNull(raw.toldAt), items, alsoSent: list(raw.alsoSent).map((x) => oneLine(x, 60)).filter(Boolean).slice(0, 6) };
 }
 
-/** What each line of the first activation may hold: 'text', 'hours' (0 to 336), 'bool', or a list of options. */
+function normalizeHealth(raw) {
+  const h = isObj(raw) && CONDITIONS[raw.condition] ? raw : null;
+  return h ? { condition: h.condition, day: int(h.day, 1, 60, 1), days: int(h.days, 1, 60, 1), stage: oneOf(h.stage, Object.keys(STAGES), 'peak') } : null;
+}
+
+/** What each top-level key of the first activation JSON holds: 'text', 'hours' (0 to 336), or a list of options. */
 export const FACT_SCHEMA = {
-  hunger: { food: 'text', hoursAgo: 'hours', portion: ['snack', 'light', 'normal', 'heavy'] },
-  thirst: { drink: 'text', hoursAgo: 'hours', amount: ['sip', 'glass', 'bottle', 'large'], type: ['regular', 'caffeinated', 'alcoholic'] },
-  energy: { slept: 'hours', endedAgo: 'hours', still: 'bool', quality: ['poor', 'okay', 'great'], naps: 'hours' },
-  bladder: { hoursAgo: 'hours' },
-  hygiene: { hoursAgo: 'hours', since: ['resting', 'ordinary', 'sweaty'] },
-  social: { hoursAgo: 'hours', spent: ['short', 'medium', 'long'] },
-  desire: { level: ['none', 'low', 'moderate', 'high'] },
+  full_meal: { h: 'hours', portion: ['light', 'normal', 'heavy'] },
+  food: { name: 'text', h: 'hours', portion: ['snack', 'light', 'normal', 'heavy'], profile: ['sugary', 'balanced', 'rich'] },
+  drink: { name: 'text', h: 'hours', amount: ['sip', 'glass', 'bottle', 'large'], type: ['regular', 'caffeinated', 'alcoholic'], alcohol: ['none', 'light', 'medium', 'strong'] },
+  sleep: { state: ['awake', 'main_sleep', 'napping'], slept_h: 'hours', ended_h: 'hours', quality: ['poor', 'okay', 'great'], naps_h: 'hours' },
+  bathroom_h: 'hours',
+  hygiene: { shower_h: 'hours', since: ['resting', 'ordinary', 'sweaty', 'dirty'] },
+  social: { state: ['alone', 'interacting'], h: 'hours', mode: ['none', 'text', 'call', 'in_person', 'group'], tone: ['none', 'warm', 'casual', 'tense'] },
+  fun: ['engaged', 'okay', 'restless', 'bored'],
+  mental: ['fresh', 'okay', 'foggy', 'drained'],
+  desire: ['none', 'low', 'moderate', 'high'],
+  health: ['healthy', 'cold', 'flu', 'stomach', 'headache', 'allergy'],
 };
 
-/** One line's facts, or null when anything in it is missing or out of place. */
-function normalizeFacts(need, raw) {
-  const schema = FACT_SCHEMA[need];
-  if (!schema || !isObj(raw)) return null;
+const validHours = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 336;
+
+/** One key's validated facts, or null when anything in it is missing or out of place. */
+function normalizeFacts(key, raw) {
+  const schema = FACT_SCHEMA[key];
+  if (!schema) return null;
+  if (schema === 'hours') return validHours(raw) ? raw : null;
+  if (Array.isArray(schema)) return schema.indexOf(raw) >= 0 ? raw : null;
+  if (!isObj(raw)) return null;
   const out = {};
-  for (const [key, kind] of Object.entries(schema)) {
-    const v = raw[key];
-    if (kind === 'text') out[key] = oneLine(v, 40);
-    else if (kind === 'bool') out[key] = v === true;
-    else if (kind === 'hours') { if (!(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 336)) return null; out[key] = v; }
-    else if (kind.indexOf(v) >= 0) out[key] = v;
+  for (const [field, kind] of Object.entries(schema)) {
+    const v = raw[field];
+    if (kind === 'text') out[field] = oneLine(v, 40);
+    else if (kind === 'hours') { if (!validHours(v)) return null; out[field] = v; }
+    else if (kind.indexOf(v) >= 0) out[field] = v;
     else return null;
   }
   return out;
+}
+
+const exact = (v) => Math.round(clampValue(v) * 1e6) / 1e6;
+const sessionOrNull = (raw) => (isObj(raw) && Number.isFinite(Number(raw.credited))
+  ? { credited: int(raw.credited, 0, 100, 0), updatedAt: isoOrNull(raw.updatedAt) }
+  : null);
+
+const SLEEP_SOURCES = ['schedule', 'scene', 'exhaustion'];
+const MEAL_PROFILES = ['sugary', 'balanced', 'rich'];
+const BALANCE_STEPS = ['strong_deficit', 'mild_deficit', 'balanced', 'mild_surplus', 'strong_surplus'];
+const ALCOHOL_STATES = ['Fine', 'Buzzed', 'Tipsy', 'Drunk', 'Very drunk', 'Hungover'];
+const SOIL_STATES = ['clean', 'sweaty', 'dirty'];
+const SOCIAL_MODES = ['none', 'text', 'call', 'in_person', 'group'];
+const SOCIAL_TONES = ['none', 'warm', 'casual', 'tense'];
+const COGNITIVE_MODES = ['quiet_rest', 'ordinary', 'focused_work', 'intense_strain'];
+
+/** Normalizes the engine fields shared by Engine and Bootstrap.body. */
+function normalizeEngineBody(raw) {
+  const o = isObj(raw) ? raw : {};
+  const q = Number(o.sleepQuality);
+  const ls = Number(o.lastSleepHours);
+  return {
+    asleep: o.asleep === true,
+    awakeOverride: o.awakeOverride === true,
+    awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
+    sceneWakeAt: isoOrNull(o.sceneWakeAt),
+    sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
+    sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
+    sleepSince: isoOrNull(o.sleepSince),
+    sleepStartEnergy: o.sleepStartEnergy == null || !Number.isFinite(Number(o.sleepStartEnergy)) ? null : exact(o.sleepStartEnergy),
+    awakeSince: isoOrNull(o.awakeSince),
+    lastSleepHours: o.lastSleepHours != null && Number.isFinite(ls) && ls >= 0 ? nonNeg(ls, 48, 2) : null,
+    zeroEnergySince: isoOrNull(o.zeroEnergySince),
+    lastMealAt: isoOrNull(o.lastMealAt),
+    lastFood: oneLine(o.lastFood, 40),
+    mealProfile: o.mealProfile == null ? null : oneOf(o.mealProfile, MEAL_PROFILES, null),
+    mealProfileUntil: isoOrNull(o.mealProfileUntil),
+    stuffedUntil: isoOrNull(o.stuffedUntil),
+    starvingSince: isoOrNull(o.starvingSince),
+    dailyIntake: nonNeg(o.dailyIntake, 100, 2),
+    dayTrackedMin: int(o.dayTrackedMin, 0, 10000, 0),
+    lastBalanceStep: o.lastBalanceStep == null ? null : oneOf(o.lastBalanceStep, BALANCE_STEPS, null),
+    lastDrinkAt: isoOrNull(o.lastDrinkAt),
+    lastDrink: oneLine(o.lastDrink, 40),
+    caffeineAt: isoOrNull(o.caffeineAt),
+    caffeineLoan: nonNeg(o.caffeineLoan, 50, 6),
+    caffeineCrashAt: isoOrNull(o.caffeineCrashAt),
+    caffeineDosesSinceSleep: nonNeg(o.caffeineDosesSinceSleep, 50, 2),
+    alcoholAt: isoOrNull(o.alcoholAt),
+    alcoholUnits: nonNeg(o.alcoholUnits, 50, 6),
+    alcoholPeakUnits: nonNeg(o.alcoholPeakUnits, 50, 6),
+    alcoholDehydrateUntil: isoOrNull(o.alcoholDehydrateUntil),
+    hungoverUntil: isoOrNull(o.hungoverUntil),
+    alcoholTold: oneOf(o.alcoholTold, ALCOHOL_STATES, 'Fine'),
+    dehydratedSince: isoOrNull(o.dehydratedSince),
+    bladderZeroSince: isoOrNull(o.bladderZeroSince),
+    lastShowerAt: isoOrNull(o.lastShowerAt),
+    soilState: oneOf(o.soilState, SOIL_STATES, 'clean'),
+    soilSince: isoOrNull(o.soilSince),
+    boringUntil: isoOrNull(o.boringUntil),
+    lowFunSince: isoOrNull(o.lowFunSince),
+    funSession: sessionOrNull(o.funSession),
+    lastSocialAt: isoOrNull(o.lastSocialAt),
+    lowSocialSince: isoOrNull(o.lowSocialSince),
+    socialSession: sessionOrNull(o.socialSession),
+    inSocialSince: isoOrNull(o.inSocialSince),
+    lastChatActivityAt: isoOrNull(o.lastChatActivityAt),
+    socialMode: oneOf(o.socialMode, SOCIAL_MODES, 'none'),
+    socialTone: oneOf(o.socialTone, SOCIAL_TONES, 'none'),
+    intimateComfort: o.intimateComfort === true,
+    lowSolitudeSince: isoOrNull(o.lowSolitudeSince),
+    cognitiveMode: oneOf(o.cognitiveMode, COGNITIVE_MODES, 'ordinary'),
+    lowMentalSince: isoOrNull(o.lowMentalSince),
+    refractoryUntil: isoOrNull(o.refractoryUntil),
+    highDesireSince: isoOrNull(o.highDesireSince),
+  };
 }
 
 function normalizeBootstrap(raw) {
@@ -251,39 +415,44 @@ function normalizeBootstrap(raw) {
     asked: a.asked !== false,
   }));
   if (!answers.length) return null;
-  /** @type {Object<string, object>} */
+  const schemaKeys = Object.keys(FACT_SCHEMA);
+  /** @type {Object<string, any>} */
   const facts = {};
-  if (isObj(raw.facts)) for (const need of Object.keys(FACT_SCHEMA)) { const f = normalizeFacts(need, raw.facts[need]); if (f) facts[need] = f; }
-  const body = isObj(raw.body) ? raw.body : {};
+  if (isObj(raw.facts)) {
+    for (const k of schemaKeys) {
+      const f = normalizeFacts(k, raw.facts[k]);
+      if (f !== null) facts[k] = f;
+    }
+  }
+  const waiting = list(raw.waiting).filter((k, i, arr) => schemaKeys.indexOf(k) >= 0 && arr.indexOf(k) === i);
   return {
     at: isoOrNull(raw.at),
     answers,
+    waiting,
     facts,
-    recent: list(raw.recent).filter((r) => isObj(r) && NEED_IDS.indexOf(r.need) >= 0).map((r) => ({ need: r.need, ...refill(r) })).filter((r) => r.what).slice(0, 16),
-    body: { caffeineAt: isoOrNull(body.caffeineAt), alcoholAt: isoOrNull(body.alcoholAt) },
+    recent: list(raw.recent).filter((r) => isObj(r) && NEED_IDS.indexOf(r.need) >= 0).map((r) => ({ need: r.need, ...refill(r) })).filter((r) => r.what).slice(0, 24),
+    health: normalizeHealth(raw.health),
+    body: normalizeEngineBody(raw.body),
   };
 }
-
-const exact = (v) => Math.round(clampValue(v) * 10000) / 10000;
 
 /** @returns {Engine|null} */
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
   /** @type {Object<string, number>} */
   const values = {};
-  if (isObj(raw.values)) for (const id of NEED_IDS) if (Number.isFinite(Number(raw.values[id])) && raw.values[id] !== null && raw.values[id] !== '') values[id] = exact(raw.values[id]);
-  const q = Number(raw.sleepQuality);
+  if (isObj(raw.values)) {
+    for (const id of NEED_IDS) {
+      if (Number.isFinite(Number(raw.values[id])) && raw.values[id] !== null && raw.values[id] !== '') {
+        values[id] = exact(raw.values[id]);
+      }
+    }
+  }
   const note = (x, key) => (isObj(x) && oneLine(x[key], 400) && isoOrNull(x.at) ? { [key]: oneLine(x[key], 400), at: isoOrNull(x.at) } : null);
   return {
     at: isoOrNull(raw.at),
     values,
-    asleep: raw.asleep === true,
-    sleepQuality: raw.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
-    sleepSince: isoOrNull(raw.sleepSince),
-    sleepStartEnergy: raw.sleepStartEnergy == null || !Number.isFinite(Number(raw.sleepStartEnergy)) ? null : exact(raw.sleepStartEnergy),
-    bladderZeroSince: isoOrNull(raw.bladderZeroSince),
-    caffeineAt: isoOrNull(raw.caffeineAt),
-    alcoholAt: isoOrNull(raw.alcoholAt),
+    ...normalizeEngineBody(raw),
     day: day(raw.day),
     bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
     bladderToldAt: isoOrNull(raw.bladderToldAt),
@@ -297,7 +466,6 @@ export function normalizeEntry(raw) {
   /** @type {Object<string, NeedState>} */
   const needs = {};
   if (isObj(e.needs)) for (const id of NEED_IDS) if (isObj(e.needs[id])) needs[id] = normalizeNeed(e.needs[id]);
-  const h = isObj(e.health) && CONDITIONS[e.health.condition] ? e.health : null;
   const c = isObj(e.cycle) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, e.cycle.phase) ? e.cycle : null;
   return {
     name: oneLine(e.name, 60) || null,
@@ -306,7 +474,7 @@ export function normalizeEntry(raw) {
     nextCheckAt: isoOrNull(e.nextCheckAt),
     inChatSince: isoOrNull(e.inChatSince),
     needs,
-    health: h ? { condition: h.condition, day: int(h.day, 1, 60, 1), days: int(h.days, 1, 60, 1), stage: oneOf(h.stage, Object.keys(STAGES), 'peak') } : null,
+    health: normalizeHealth(e.health),
     cycle: c ? { phase: c.phase, day: int(c.day, 1, 60, 1), length: int(c.length, 21, 40, 28) } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),

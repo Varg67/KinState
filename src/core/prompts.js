@@ -1,55 +1,114 @@
-// What KinState asks the Kin (spec, sections 5 and 10), in English whatever language the chat is in. The run sends
-// them with `kin ask` (the question never shows in the chat); the screen shows the first-activation question so the
-// person can see what was asked. Only text here: reading the answers is in bootstrap.js and mood.js.
+// What KinState asks the Kin, in English whatever language the chat is in. The run sends them with `kin ask`
+// (the question never shows in the chat); the screen shows the first-activation question so the person can see what
+// was asked. Only text here: reading the answers is in bootstrap.js and mood.js.
 
 /** kin ask accepts at most 8,000 characters (Workshop guide). Every question here is far below that. */
 export const KIN_ASK_LIMIT = 8000;
 
-// ------------------------------------------------------------ the first activation
+// ------------------------------------------------------------ Template 1: First Activation (JSON v2)
 
-const HEAD = 'Reply with only these lines, no other text.';
-const HOW = 'Answer about yourself at this moment in the story. Fill in one line per item. Choose one option in each list. Give times in hours ago: 0 means just now, and 0.5 means half an hour ago. Estimates are fine.';
-const AGAIN = 'Some lines of your earlier answer could not be read, so only these lines are asked again.';
+const DIRECTIVE_OPEN = '[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]\nEnglish only: every key and value in English, whatever language the chat is in.';
+const TASK_INIT = 'Task: you are {{name}} right now, as of the latest chat message. Report your physical and daily state so the tracker can initialize. Estimate realistic values for your routine and time of day when unmentioned (never null or "unknown"). Give all h/*_h fields as bare numbers >= 0 in hours (0 = now, 0.25 = 15 min, 0.5 = 30 min; no units or ~).';
+const AGAIN_MARKER = 'Some keys of your earlier JSON answer were missing or invalid: reply with ONLY the keys listed below.';
+const FORMAT_HEAD = 'Format: minified JSON only, on one line; no code fence or extra text. Use exact option words:';
 
-/** The lines, in the order asked (spec, section 5.4). Fun has none: it starts at 70. */
-const LINES = [
-  { need: 'hunger', text: 'Last food eaten: ___ | Hours ago: ___ | Portion: snack / light / normal / heavy' },
-  { need: 'thirst', text: 'Last drink: ___ | Hours ago: ___ | Amount consumed: sip / glass / bottle / large | Type: regular / caffeinated / alcoholic' },
-  { need: 'energy', text: 'Main sleep: ___ h | Main sleep ended: ___ h ago / still sleeping | Sleep quality: poor / okay / great | Naps since: ___ h total' },
-  { need: 'bladder', text: 'Last bathroom: ___ hours ago' },
-  { need: 'hygiene', text: 'Last shower: ___ hours ago | Since then: mostly resting / ordinary activity / got sweaty' },
-  { need: 'social', text: 'Last social interaction with someone other than the user: ___ hours ago | Time spent: short / medium / long' },
-  { need: 'desire', text: 'Current sexual desire: none / low / moderate / high' },
+const KEY_SPECS = [
+  {
+    key: 'full_meal',
+    line: '- "full_meal": {"h": <hours since last light/normal/heavy meal>, "portion": "light"|"normal"|"heavy"}',
+    example: '"full_meal":{"h":4,"portion":"normal"}',
+  },
+  {
+    key: 'food',
+    line: '- "food": {"name": "<last thing eaten, max 4 words>", "h": <hours ago>, "portion": "snack"|"light"|"normal"|"heavy", "profile": "sugary"|"balanced"|"rich"} (already eaten only; if no snack since full_meal, put that meal here with the same h and portion)',
+    example: '"food":{"name":"pear slices","h":1,"portion":"snack","profile":"balanced"}',
+  },
+  {
+    key: 'drink',
+    line: '- "drink": {"name": "<last drink, max 4 words>", "h": <hours ago>, "amount": "sip"|"glass"|"bottle"|"large", "type": "regular"|"caffeinated"|"alcoholic", "alcohol": "none"|"light"|"medium"|"strong"} (already consumed; if caffeinated+alcoholic, use "alcoholic"; alcohol is "none" unless alcoholic: light=beer/cider, medium=wine, strong=spirits/cocktails)',
+    example: '"drink":{"name":"barley tea","h":1.5,"amount":"glass","type":"regular","alcohol":"none"}',
+  },
+  {
+    key: 'sleep',
+    line: '- "sleep": {"state": "awake"|"main_sleep"|"napping", "slept_h": <hours of last main sleep, or hours slept so far if main_sleep>, "ended_h": <hours since main sleep ended, or 0 if main_sleep>, "quality": "poor"|"okay"|"great", "naps_h": <nap hours since main sleep ended, including current nap>}',
+    example: '"sleep":{"state":"awake","slept_h":7.5,"ended_h":6,"quality":"okay","naps_h":0}',
+  },
+  {
+    key: 'bathroom_h',
+    line: '- "bathroom_h": <hours since last toilet use>',
+    example: '"bathroom_h":2',
+  },
+  {
+    key: 'hygiene',
+    line: '- "hygiene": {"shower_h": <hours since last shower/bath>, "since": "resting"|"ordinary"|"sweaty"|"dirty"} (worst since that shower: dirty > sweaty > ordinary > resting)',
+    example: '"hygiene":{"shower_h":6.5,"since":"ordinary"}',
+  },
+  {
+    key: 'social',
+    line: '- "social": {"state": "alone"|"interacting", "h": <hours since last interaction ended if alone, OR hours into current waking interaction>, "mode": "none"|"text"|"call"|"in_person"|"group", "tone": "none"|"warm"|"casual"|"tense"} (include the person; 3+ people = "group"; if "alone", mode and tone are "none")',
+    example: '"social":{"state":"interacting","h":0.25,"mode":"in_person","tone":"casual"}',
+  },
+  {
+    key: 'fun',
+    line: '- "fun": "engaged"|"okay"|"restless"|"bored" (enjoyment/stimulation now, engaged down to bored)',
+    example: '"fun":"okay"',
+  },
+  {
+    key: 'mental',
+    line: '- "mental": "fresh"|"okay"|"foggy"|"drained" (cognitive focus/stamina now, not mood or sleepiness)',
+    example: '"mental":"fresh"',
+  },
+  {
+    key: 'desire',
+    line: '- "desire": "none"|"low"|"moderate"|"high" (sexual desire now)',
+    example: '"desire":"low"',
+  },
+  {
+    key: 'health',
+    line: (allergies) => `- "health": "healthy"|"cold"|"flu"|"stomach"|"headache"${allergies ? '|"allergy"' : ''} (illness/symptom only, not hunger or period cramps)`,
+    example: '"health":"healthy"',
+  },
 ];
 
-/** The explanations under the lines, each sent only with the lines it explains. */
-const NOTES = [
-  { needs: ['hunger', 'thirst'], text: 'Food and drink: include snacks and small drinks. If you\'re eating or drinking now, count only what you\'ve consumed so far.' },
-  { needs: ['hunger'], text: 'Portion: snack = a few bites or a piece of fruit, light = a small meal, normal = a regular meal for you, heavy = a large meal or full seconds.' },
-  { needs: ['thirst'], text: 'Amount consumed: sip = a few sips, glass = about a glass or small cup, bottle = about 500 ml, large = about 1 liter or more. Pick the closest amount.' },
-  { needs: ['thirst'], text: 'Type: regular = water, juice, milk, or decaf. Caffeinated includes coffee, caffeinated tea, cola, and energy drinks. Alcoholic includes beer, wine, and spirits.' },
-  { needs: ['energy'], text: 'Main sleep = your most recent main sleep, even if it was during the day. If you are still in it, give the hours slept so far.' },
-  { needs: ['energy'], text: 'Sleep quality: poor = restless or often interrupted, okay = usual for you, great = especially restful.' },
-  { needs: ['hygiene'], text: 'Shower: choose got sweaty if you got sweaty at any point since your last shower.' },
-  { needs: ['social'], text: 'Social: give hours since the interaction ended, or 0 if it is ongoing. Count time spent so far. Short = under 30 min, medium = 30 min to under 2 h, long = 2 h or more.' },
-  { needs: ['desire'], text: 'Sexual desire: none = absent, low = faint and in the background, moderate = clearly noticeable and easy to set aside, high = strong and keeps drawing your attention.' },
+const DEFINITIONS = [
+  { keys: ['full_meal', 'food'], text: '- portion: snack = a few bites/fruit, light = small meal, normal = regular meal, heavy = large meal/seconds.' },
+  { keys: ['food'], text: '- profile: sugary = sweets/pastry/candy, balanced = protein/veg/grains/fruit, rich = fried/fatty/creamy/fast food.' },
+  { keys: ['drink'], text: '- amount: sip = a few sips, glass = 250ml cup/glass, bottle = 500ml, large = 1L+.' },
+  { keys: ['drink'], text: '- type: regular = water/juice/milk/decaf/herbal; caffeinated = coffee/tea/matcha/cola/energy drink.' },
+  { keys: ['hygiene'], text: '- since: dirty = mud/grime/mess/blood; sweaty = workout/heat/exertion/intimacy.' },
 ];
 
-/** The needs the first activation asks about, in order. */
-export const ASKED_NEEDS = LINES.map((l) => l.need);
+const DIRECTIVE_CLOSE = '[END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.';
 
-/**
- * The question for these needs: all of them on the first ask (without Desire when the libido is none), or only the
- * lines that could not be read (`again`). Each version stands on its own: the Kin need not remember the first ask.
- * @param {{ needs?: string[], again?: boolean }} [options]
- */
-export function buildBootstrapQuestion({ needs = ASKED_NEEDS, again = false } = {}) {
-  const lines = LINES.filter((l) => needs.includes(l.need)).map((l) => l.text);
-  const notes = NOTES.filter((n) => n.needs.some((id) => needs.includes(id))).map((n) => n.text);
-  return [again ? `${HEAD}\n${AGAIN}\n${HOW}` : `${HEAD}\n${HOW}`, lines.join('\n'), notes.join('\n')].filter(Boolean).join('\n\n');
+/** Top-level JSON keys of Template 1, in order. */
+export const BOOTSTRAP_KEYS = KEY_SPECS.map((s) => s.key);
+
+/** Top-level JSON keys asked in Template 1 for a profile (omits "desire" when libido is "none"). */
+export const askedKeys = (profile) => BOOTSTRAP_KEYS.filter((k) => k !== 'desire' || !profile || profile.libido !== 'none');
+
+function cleanWho(name) {
+  return String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'the character';
 }
 
-/** The whole question, as the screen shows it under "See the question". */
+/**
+ * Builds Template 1 (JSON v2) for `keys`, pruning `"desire"` when omitted from `keys` (`libido === 'none'`) and
+ * `"allergy"` when `allergies` is false. With `again: true`, asks ONLY for the missing/invalid JSON keys.
+ * @param {{ name?: string, keys?: string[], allergies?: boolean, again?: boolean }} [options]
+ */
+export function buildBootstrapQuestion({ name = 'the character', keys = BOOTSTRAP_KEYS, allergies = true, again = false } = {}) {
+  const who = cleanWho(name);
+  const picked = KEY_SPECS.filter((s) => keys.includes(s.key));
+  const specLines = picked.map((s) => (typeof s.line === 'function' ? s.line(allergies) : s.line));
+  const defs = DEFINITIONS.filter((d) => d.keys.some((k) => keys.includes(k))).map((d) => d.text);
+  const ex = `{${picked.map((s) => s.example).join(',')}}`;
+  const head = again ? `${DIRECTIVE_OPEN}\n${AGAIN_MARKER}\n${TASK_INIT}` : `${DIRECTIVE_OPEN}\n${TASK_INIT}`;
+  const defsBlock = defs.length ? `Definitions:\n${defs.join('\n')}\n` : '';
+  const tail = `${defsBlock}The example shows format only; never copy its values.\nExample: ${ex}\n${DIRECTIVE_CLOSE}`;
+  const full = `${head}\n\n${FORMAT_HEAD}\n${specLines.join('\n')}\n\n${tail}`;
+  return full.replace(/\{\{name\}\}/g, () => who);
+}
+
+/** The whole question with all options, as the screen shows it under "See the question". */
 export const BOOTSTRAP_QUESTION = buildBootstrapQuestion();
 
 // ------------------------------------------------------------ the mood (a mirror: shown to the person, never told back)
@@ -70,26 +129,25 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 
 /** The Kin's name for a question: one line, at most 60 characters ("$&" in a name is not a replacement pattern). */
 export function buildMoodQuestion(name) {
-  const who = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'the character';
+  const who = cleanWho(name);
   return MOOD_QUESTION.replace(/\{\{name\}\}/g, () => who);
 }
 
 // ------------------------------------------------------------ asked once more, in the same run
 
-const LINES_CORRECTION = '[DIRECTIVE — OUT OF CHARACTER] Your previous reply could not be used: it was roleplay or narration, not the lines asked for. Do not continue the roleplay. Reply with the lines below only, filled in.';
 const JSON_CORRECTION = '[DIRECTIVE — OUT OF CHARACTER] Your previous reply to this directive could not be used: it was roleplay, narration or not the JSON asked for. Do not continue the roleplay. Answer the directive below with the JSON line only.';
 
 /** The same question after a short correction, when the first answer could not be read at all (roleplay). */
 export function buildCorrection(question) {
-  return `${question.startsWith(HEAD) ? LINES_CORRECTION : JSON_CORRECTION}\n${question}`;
+  return `${JSON_CORRECTION}\n${question}`;
 }
 
 /**
- * Which question a prompt is: 'bootstrap', 'again' (lines asked again) or 'mood'; a correction keeps the question it
- * repeats. For stand-ins of the Kin (the dev harness and the tests), which answer each question differently.
+ * Which question a prompt is: 'bootstrap', 'again' (missing keys asked again) or 'mood'; a correction keeps the
+ * question it repeats. For stand-ins of the Kin (the dev harness and the tests).
  */
 export function promptKind(prompt) {
-  if (prompt.includes(AGAIN)) return 'again';
-  if (prompt.includes(HEAD)) return 'bootstrap';
+  if (prompt.includes(AGAIN_MARKER)) return 'again';
+  if (prompt.includes('so the tracker can initialize')) return 'bootstrap';
   return 'mood';
 }

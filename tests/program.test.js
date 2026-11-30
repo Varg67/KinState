@@ -19,36 +19,41 @@ async function tracked(options) {
   return fake;
 }
 
-test('Ask: the first question, a line that cannot be read asked again alone, and the answers for the screen', async () => {
+test('Ask: the first JSON v2 question, an invalid key asked again alone, and all 10 answers for the screen', async () => {
   const fake = fakeKindroid();
-  fake.answers.bootstrap = [fake.answers.bootstrap[0].replace('Current sexual desire: low', 'Current sexual desire: it depends')];
+  fake.answers.bootstrap = [fake.answers.bootstrap[0].replace('"desire":"low"', '"desire":"it depends"')];
   const r = await run(fake, START);
   assert.deepEqual(r, { ok: true, message: 'The lines asked again were read.' });
   assert.deepEqual(fake.asks(), ['bootstrap', 'again']);
   const again = fake.calls.filter((c) => c[0] === 'ask')[1][3];
-  assert.match(again, /Current sexual desire/);
-  assert.doesNotMatch(again, /Last food eaten/);
+  assert.match(again, /"desire": "none"\|"low"\|"moderate"\|"high"/);
+  assert.doesNotMatch(again, /"full_meal"|"drink"/);
   const e = fake.entry();
   assert.equal(e.phase, 'bootstrap');
   assert.equal(e.name, 'Bianca');
-  assert.deepEqual(e.bootstrap.answers.map((a) => [a.need, a.start]), [['hunger', 60], ['thirst', 55], ['energy', 70], ['bladder', 63], ['hygiene', 31], ['social', 64], ['desire', 65], ['fun', 70]]);
+  assert.deepEqual(e.bootstrap.answers.map((a) => [a.need, a.start]), [
+    ['hunger', 60], ['thirst', 57], ['energy', 70], ['bladder', 67], ['hygiene', 31],
+    ['fun', 62], ['social', 61], ['solitude', 72], ['mental', 85], ['desire', 65],
+  ]);
   assert.equal(fake.tells().length, 0, 'nothing is told during the first activation');
 });
 
-test('a profile without libido is not asked about Desire, and has no Desire', async () => {
+test('a profile without libido is not asked about Desire, and has 9 needs without Desire', async () => {
   const fake = fakeKindroid({ profile: { libido: 'none' } });
   await run(fake, START);
-  assert.doesNotMatch(fake.calls.find((c) => c[0] === 'ask')[3], /sexual desire/);
+  assert.doesNotMatch(fake.calls.find((c) => c[0] === 'ask')[3], /"desire"/);
   assert.equal(fake.entry().bootstrap.answers.some((a) => a.need === 'desire'), false);
+  assert.equal(fake.entry().bootstrap.answers.length, 9);
   await run(fake, TRACK);
   assert.equal(fake.entry().needs.desire, undefined);
+  assert.equal(Object.keys(fake.entry().needs).length, 9);
 });
 
 test('a roleplay answer gets one correction; two in a row leave the Kin as it was, with the problem for the screen', async () => {
   const fake = fakeKindroid();
   fake.answers.bootstrap = ['*Bianca laughs.* "Why so many questions?"', fake.answers.bootstrap[0]];
   assert.equal((await run(fake, START)).ok, true);
-  assert.match(fake.calls.filter((c) => c[0] === 'ask')[1][3], /^\[DIRECTIVE — OUT OF CHARACTER\] Your previous reply could not be used/);
+  assert.match(fake.calls.filter((c) => c[0] === 'ask')[1][3], /^\[DIRECTIVE — OUT OF CHARACTER\] Your previous reply to this directive could not be used/);
   const twice = fakeKindroid();
   twice.answers.bootstrap = ['*laughs*', '*laughs again*', 'never used'];
   const r = await run(twice, START);
@@ -56,7 +61,7 @@ test('a roleplay answer gets one correction; two in a row leave the Kin as it wa
   assert.equal(twice.files.has('status.json'), false, 'a new Kin stays new');
 });
 
-test('Start tracking: the answers become the needs, the Kin is told its body, and the mood is read for the screen only', async () => {
+test('Start tracking: answers become the 10 needs, Kin gets factual [body] with suffix, told.text stays canonical', async () => {
   const fake = fakeKindroid({ profile: { cycle: true, lastPeriod: '2026-11-04' } });
   await run(fake, START);
   const r = await run(fake, TRACK);
@@ -64,19 +69,21 @@ test('Start tracking: the answers become the needs, the Kin is told its body, an
   const e = fake.entry();
   assert.equal(e.phase, 'tracking');
   assert.equal(e.bootstrap, null);
-  assert.deepEqual(Object.fromEntries(Object.entries(e.needs).map(([id, n]) => [id, n.value])), { hunger: 60, thirst: 55, energy: 70, bladder: 63, hygiene: 31, fun: 70, social: 64, desire: 65 });
+  assert.deepEqual(Object.fromEntries(Object.entries(e.needs).map(([id, n]) => [id, n.value])), {
+    hunger: 60, thirst: 57, energy: 70, bladder: 67, hygiene: 31,
+    fun: 62, social: 61, solitude: 72, mental: 85, desire: 65,
+  });
   assert.equal(e.needs.hunger.rate, 12, 'PMS: 10 × 1.2');
   assert.equal(e.needs.hunger.recent[0].what, 'Pasta with chicken · normal');
   assert.deepEqual(e.cycle, { phase: 'pms', day: 25, length: 28 });
   assert.deepEqual(fake.tells().map((t) => [t[1], t[2].key, t[2].ttl]), [
-    ['[body, 9:10 PM] Hygiene: needs a shower (31)', 'body', 3],
+    ['[body, 9:10 PM] Hygiene: needs a shower (31, last showered 26 h ago)', 'body', 3],
     ['[cycle] PMS (day 25 of 28).', 'cycle', 24],
   ]);
   assert.deepEqual(e.needs.hygiene.told, { text: 'Needs a shower', at: '2026-11-29T00:10:00.000Z' });
   assert.equal(e.needs.hygiene.updatesToday, 1);
   assert.equal(e.tellsToday, 2);
   assert.deepEqual(e.mood, { ...JSON.parse(MOOD), at: '2026-11-29T00:10:00.000Z' });
-  // The mirror: the mood goes to the screen and nowhere else.
   for (const t of fake.tells()) assert.doesNotMatch(t[1], /irritated|sister|mood/i);
   assert.doesNotMatch(r.message, /irritated|sister/);
 });
@@ -90,7 +97,7 @@ test('every 15 minutes: only the selected Kin, its needs moved on, and a note on
   assert.equal(fake.entry().needs.hunger.value, 58);
   fake.advance(45);
   await run(fake, TICK);
-  assert.deepEqual(fake.tells().map((t) => t[1]), ['[body, 10:10 PM] Thirst: thirsty (46) · Hygiene: feeling dirty (28)'], 'Hunger is at 50: still fine');
+  assert.deepEqual(fake.tells().map((t) => t[1]), ['[body, 10:10 PM] Hygiene: feeling dirty (28, last showered 27 h ago)']);
   fake.settings({ kinId: null });
   fake.calls.length = 0;
   assert.deepEqual(await run(fake, TICK), { ok: true, message: 'No Kin is selected.' });
@@ -144,7 +151,7 @@ test('files: an unreadable status.json is never written over; a failed save ends
   const fake = await tracked();
   fake.unreadable = 'status.json';
   const r = await run(fake, TICK);
-  assert.deepEqual(r, { ok: false, message: 'Could not read the app’s files, so nothing was changed: service request failed.'.replace('’', "'") });
+  assert.deepEqual(r, { ok: false, message: "Could not read the app's files, so nothing was changed: service request failed." });
   assert.equal(fake.puts(), 0);
   fake.unreadable = null;
   fake.unwritable = 'status.json';
@@ -173,6 +180,7 @@ test('a file written by hand or by the harness scenes (no engine record) is foll
   const e = fake.entry('kin-bianca');
   assert.equal(e.needs.hunger.value, 34);
   assert.equal(e.engine.values.hunger, 34);
+  assert.equal(Object.keys(e.needs).length, 10);
   assert.equal(e.away.items.length, 8, 'what the run does not write is kept');
   assert.equal(fake.entry('kin-theo').name, 'Theo', 'other Kins are left alone');
 });

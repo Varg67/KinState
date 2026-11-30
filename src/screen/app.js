@@ -21,7 +21,7 @@ const RELATIVE_MS = 30000; // "5 minutes ago" is brought up to date this often
 function waitingForAnswer(store) {
   const kin = store.selectedKin();
   const b = kin ? store.entryOf(kin.id).bootstrap : null;
-  return Boolean(b && b.answers.some((a) => a.retrying));
+  return Boolean(b && ((b.waiting && b.waiting.length > 0) || b.answers.some((a) => a.retrying)));
 }
 
 function applyTheme(id) {

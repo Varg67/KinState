@@ -8,7 +8,7 @@ export function buildManifest() {
   return {
     kin: 1,
     name: APP_NAME,
-    purpose: 'Follows your Kin’s body in real time: hunger, thirst, energy and five more needs, and the cycle. Tells your Kin, as plain facts, when a need changes, and shows you the Kin’s own mood, read from the chat and never told back.',
+    purpose: 'Follows your Kin’s body in real time: hunger, thirst, energy and seven more needs, and the cycle. Tells your Kin, as plain facts, when a need changes, and shows you the Kin’s own mood, read from the chat and never told back.',
     // Every 15 minutes on the person's clock (spec, section 4.3: fixed in the weak version). Each start works out the
     // needs of the selected Kin and reads it once (kin ask). Starts cost credits even when nothing changes.
     triggers: [{ on: 'schedule', cron: '*/15 * * * *', tz: 'user' }],

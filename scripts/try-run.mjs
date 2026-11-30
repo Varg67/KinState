@@ -19,7 +19,7 @@ const op = process.argv[2];
 const event = op ? { trigger: 'action', action: 'update_status', input: { kin: 'k1', op } } : { trigger: 'schedule' };
 const mock = join(tmpdir(), 'kinstate-try.jsonl');
 rmSync(mock, { force: true });
-const answer = process.env.KIN_MOCK_ASK || 'Last food eaten: toast | Hours ago: 2 | Portion: light\nLast bathroom: 1 hours ago';
+const answer = process.env.KIN_MOCK_ASK || '{"full_meal":{"h":2,"portion":"light"},"food":{"name":"toast","h":2,"portion":"light","profile":"balanced"},"bathroom_h":1}';
 const r = spawnSync(process.execPath, ['main.js'], { input: JSON.stringify(event), encoding: 'utf8', env: { ...process.env, KIN_BIN: bin, KIN_MOCK: mock, KIN_MOCK_ASK: answer } });
 console.log(`trigger: ${JSON.stringify(event)}\nexit code: ${r.status}`);
 if (r.stderr.trim()) console.log(`stderr:\n${r.stderr.trim()}`);

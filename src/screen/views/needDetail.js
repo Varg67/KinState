@@ -10,7 +10,7 @@ import { backButton, fact } from './common.js';
 /** The heading over the refills, per need. */
 const REFILLS = {
   hunger: 'Last food', thirst: 'Last drinks', energy: 'Last sleep', bladder: 'Last bathroom', hygiene: 'Last shower and washes',
-  fun: 'Last fun', social: 'Last time with people', desire: 'Last moments',
+  fun: 'Last fun', social: 'Last time with people', solitude: 'Last quiet time', mental: 'Last rest and breaks', desire: 'Last moments',
 };
 
 /** `v` is the view: { S, store, ui, now, tz }. */

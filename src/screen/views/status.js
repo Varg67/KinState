@@ -1,4 +1,4 @@
-// The main view: the Kin, the day off screen (if any), the eight needs, health and cycle, the Kin's mood (a mirror),
+// The main view: the Kin, the day off screen (if any), the ten needs, health and cycle, the Kin's mood (a mirror),
 // Update status, and what the Kin is told. Before the first activation is done, the first activation instead.
 import { h } from '../dom.js';
 import { icon, spinner } from '../icons.js';
@@ -53,7 +53,7 @@ function awayBanner(v, kin, entry) {
     h('span', { class: 'chev' }, icon('chevron', { size: 18 })));
 }
 
-/** The eight needs (those the run tracks for this Kin: Desire is off with no libido). Each row opens its detail. */
+/** The ten needs (those the run tracks for this Kin: Desire is off with no libido). Each row opens its detail. */
 function renderNeeds(v, entry) {
   const rows = NEEDS.filter((n) => entry.needs[n.id]).map((n) => {
     const value = entry.needs[n.id].value;

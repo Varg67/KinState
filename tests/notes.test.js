@@ -5,42 +5,59 @@ import { readMood } from '../src/core/mood.js';
 
 const TZ = 'America/Sao_Paulo';
 const NOW = new Date('2026-11-29T00:05:00Z'); // 9:05 PM there
-const need = (value, extra = {}) => ({ value, rate: 10, factors: [], next: null, recent: [], told: null, updatesToday: 0, updatesMax: 12, ...extra });
+const need = (value, extra = {}) => ({ value, rate: 10, factors: [], next: null, recent: [], told: null, updatesToday: 0, updatesMax: 12, lastChargedRank: 0, ...extra });
 const told = (text, at = '2026-11-28T23:00:00Z') => ({ text, at });
 const minutesBefore = (m) => new Date(NOW.getTime() - m * 60000).toISOString();
 
-test('a band change sends the whole body as it is now, with the clock time', () => {
-  const needs = { hunger: need(34), thirst: need(38, { told: told('Thirsty') }), bladder: need(12, { told: told('Needs to go badly') }), desire: need(45) };
+test('band changes sort pressing items strong -> moderate -> mild and Maslow hides mild secondaries when a primary is strong', () => {
+  const needs = {
+    hunger: need(34),
+    thirst: need(38, { told: told('Thirsty'), lastChargedRank: 1 }),
+    bladder: need(12, { told: told('Needs to go badly'), lastChargedRank: 2 }),
+    desire: need(45), // mild secondary -> suppressed while bladder is strong (12)
+  };
   const note = bodyNote({ needs, note: null, bladderToldAt: minutesBefore(60), now: NOW, tz: TZ });
-  assert.equal(note.text, '[body, 9:05 PM] Hunger: hungry (34) · Thirst: thirsty (38) · Bladder: at the limit (12) · Desire: a bit high (45)');
+  assert.equal(note.text, '[body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34) · Thirst: thirsty (38)');
+  assert.deepEqual(note.causes, ['hunger', 'bladder']);
+  assert.deepEqual(note.changed, ['hunger', 'bladder']);
+});
+
+test('without strong primary, secondary mild needs are included and ordered after moderate needs', () => {
+  const needs = {
+    hunger: need(34),
+    bladder: need(22, { told: told('Fine') }),
+    desire: need(45),
+  };
+  const note = bodyNote({ needs, note: null, bladderToldAt: minutesBefore(60), now: NOW, tz: TZ });
+  assert.equal(note.text, '[body, 9:05 PM] Bladder: needs to go badly (22) · Hunger: hungry (34) · Desire: a bit high (45)');
   assert.deepEqual(note.causes, ['hunger', 'bladder', 'desire']);
-  assert.deepEqual(note.changed, ['hunger', 'bladder', 'desire']);
 });
 
 test('nothing new: no note, until the last one is 30 minutes from running out', () => {
-  const needs = { hunger: need(34, { told: told('Hungry') }) };
+  const needs = { hunger: need(34, { told: told('Hungry'), lastChargedRank: 1 }) };
   assert.equal(bodyNote({ needs, note: { text: 'x', at: minutesBefore(60) }, bladderToldAt: null, now: NOW, tz: TZ }), null);
   const renewed = bodyNote({ needs, note: { text: 'x', at: minutesBefore(150) }, bladderToldAt: null, now: NOW, tz: TZ });
   assert.equal(renewed.text, '[body, 9:05 PM] Hunger: hungry (34)');
   assert.deepEqual(renewed.causes, []);
 });
 
-test('the daily cap, and the bladder: silent above 30, and 30 minutes between its notices', () => {
+test('the daily cap, and the bladder: silent above 30, and frozen during its 30-minute grace window', () => {
   assert.equal(toldFact('bladder', 35), 'Fine');
   assert.equal(toldFact('bladder', 25), 'Needs to go badly');
   assert.equal(bodyNote({ needs: { hunger: need(34, { updatesToday: 12 }) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null);
   assert.equal(bodyNote({ needs: { bladder: need(40) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null);
-  const soon = { bladder: need(12, { told: told('Needs to go badly') }) };
+  const soon = { bladder: need(12, { told: told('Needs to go badly'), lastChargedRank: 2 }) };
   assert.equal(bodyNote({ needs: soon, note: null, bladderToldAt: minutesBefore(10), now: NOW, tz: TZ }), null);
   assert.deepEqual(bodyNote({ needs: soon, note: null, bladderToldAt: minutesBefore(31), now: NOW, tz: TZ }).causes, ['bladder']);
 });
 
-test('back to fine after a note: the Kin hears that nothing is pressing', () => {
-  const needs = { hunger: need(80, { told: told('Hungry') }), thirst: need(70) };
+test('back to fine after a note: the Kin hears that nothing is pressing, even if updatesToday reached updatesMax', () => {
+  const needs = { hunger: need(80, { told: told('Hungry'), updatesToday: 12, updatesMax: 12, lastChargedRank: 1 }), thirst: need(70) };
   const note = bodyNote({ needs, note: { text: 'x', at: minutesBefore(60) }, bladderToldAt: null, now: NOW, tz: TZ });
   assert.equal(note.text, '[body, 9:05 PM] Nothing pressing: every need is fine.');
   assert.deepEqual(note.changed, ['hunger']);
-  assert.equal(bodyNote({ needs: { hunger: need(80) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null, 'never told: nothing to say');
+  assert.deepEqual(note.causes, [], 'recovery to FINE costs 0 updates');
+  assert.equal(bodyNote({ needs: { hunger: need(80) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null);
 });
 
 test('the cycle: a note when the phase changes, renewed once a day while in a phase', () => {

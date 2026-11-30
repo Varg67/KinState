@@ -160,15 +160,24 @@ function bareWord(text, i) {
 const READERS = [doubleQuoted, singleQuoted, lineComment, blockComment, bareKey, bareWord];
 
 /**
- * Loose JSON to strict JSON, outside strings only: drops // and /* *\/ comments and trailing commas, turns
- * 'single-quoted' strings into "double-quoted" ones, quotes bare keys, and maps True/False/None.
+ * Loose JSON to strict JSON, outside strings only: drops // and /* *\/ comments, leading ~ before numbers, and
+ * trailing commas, turns 'single-quoted' strings into "double-quoted" ones, quotes bare keys, and maps True/False/None.
  */
 function normalizeLoose(text) {
   let out = '';
   for (let i = 0; i < text.length; i += 1) {
     let read = null;
     for (const reader of READERS) if ((read = reader(text, i, out))) break;
-    if (read) { out += read.out; i = read.end; } else out += text[i];
+    if (read) { out += read.out; i = read.end; }
+    else if (text[i] === '~') {
+      const rest = text.slice(i + 1);
+      const afterMinus = /[:[,]\s*-\s*$/.test(out) ? /^\s*(?=\d)/.exec(rest) : null;
+      const beforeNum = !afterMinus && /[:[,]\s*$/.test(out) ? /^(\s*-\s*|\s*)(?=\d)/.exec(rest) : null;
+      if (afterMinus) { out = out.replace(/-\s*$/, '-'); i += afterMinus[0].length; }
+      else if (beforeNum) { if (beforeNum[1].includes('-')) out += '-'; i += beforeNum[0].length; }
+      else out += text[i];
+    }
+    else out += text[i];
   }
   return out.replace(/,(\s*[}\]])/g, '$1');
 }

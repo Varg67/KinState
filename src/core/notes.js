@@ -1,12 +1,10 @@
-// What KinState tells the Kin (spec, sections 1 and 4): only facts that depend on time passed and are about the body
-// or the world. Never the mood. One note per theme, sent with `kin tell --key <theme> --ttl <hours>`:
-//   [body, 9:05 PM] Hunger: hungry (34) · Thirst: thirsty (38) · Bladder: at the limit (12)
+// What KinState tells the Kin: only facts that depend on time passed and are about the body or the world. Never the mood.
+// One note per theme, sent with `kin tell --key <theme> --ttl <hours>`:
+//   [body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34, last ate 4 h ago)
 //   [cycle] PMS (day 25 of 28).
-// A note goes out when a band changes (within each need's daily cap; Bladder waits 30 minutes between notices and
-// speaks only from "Needs to go badly"), and is renewed before it runs out while something is still pressing.
-// Whether a newer note with the same key replaces the last one is not confirmed (spec, section 12.1), so each note is
-// whole on its own: it lists everything pressing now, not only what changed. Pure: no Node.
-import { NEEDS, CYCLE_PHASES, factOf, needOf } from './needs.js';
+// Pure: no Node.
+import { NEEDS, CYCLE_PHASES, ALCOHOL_NOTES, alcoholStateOf, bandOf, factOf, needOf, uiVal } from './needs.js';
+import { isHungover } from './engine.js';
 import { clockText } from './time.js';
 
 export const BODY_KEY = 'body';
@@ -19,10 +17,44 @@ const BLADDER_FROM = 30;
 const BLADDER_GRACE_MIN = 30;
 export const FINE = 'Fine';
 
-/** What a need says to the Kin now: its band's words, or "Fine". Bladder says nothing above 30. */
-export function toldFact(id, value) {
-  if (id === 'bladder' && Math.round(value) >= BLADDER_FROM) return FINE;
+const RANK = { ok: 0, mild: 1, moderate: 2, strong: 3 };
+const PRIMARY_NEEDS = new Set(['hunger', 'thirst', 'energy', 'bladder']);
+const SECONDARY_NEEDS = new Set(['fun', 'social', 'solitude', 'desire']);
+const ALCOHOL_RANK = { 'Very drunk': 3, Drunk: 3, Hungover: 2, Tipsy: 2, Buzzed: 1, Fine: 0 };
+
+/** Canonical state key for Hygiene, unifying value bands with soilState ('clean' | 'sweaty' | 'dirty'). */
+export function hygieneFact(value, soilState = 'clean') {
+  const r = uiVal(value);
+  if (r < 15) return 'Smelly';
+  if (r < 30) return soilState === 'sweaty' ? 'Feeling dirty and sweaty' : 'Feeling dirty';
+  if (soilState === 'dirty') return 'Got dirty, needs to wash up';
+  if (soilState === 'sweaty') return 'Sweaty from exertion';
+  return r < 50 ? 'Needs a shower' : FINE;
+}
+
+/**
+ * Canonical state key for one need (stored in `needs[id].told.text` without dynamic timestamps: Fix G2).
+ * Bladder is silent at 30 and above.
+ */
+export function toldFact(id, value, engine = null, now = null) {
+  const r = uiVal(value);
+  if (id === 'bladder') return r >= BLADDER_FROM ? FINE : factOf(id, value);
+  if (id === 'hygiene') return hygieneFact(value, (engine && engine.soilState) || 'clean');
+  if (id === 'hunger' && r >= 50 && engine && engine.stuffedUntil && now && now.getTime() < Date.parse(engine.stuffedUntil)) {
+    return 'Uncomfortably full';
+  }
   return factOf(id, value);
+}
+
+/** Severity rank (0..3) of a canonical need fact. */
+export function factRank(id, fact, value) {
+  if (!fact || fact === FINE) return 0;
+  if (id === 'hunger' && fact === 'Uncomfortably full') return 1;
+  if (id === 'hygiene' && (fact === 'Sweaty from exertion' || fact === 'Got dirty, needs to wash up')) return 1;
+  const need = needOf(id);
+  const idx = need ? need.facts.indexOf(fact) : -1;
+  if (idx >= 0) return idx + 1;
+  return RANK[bandOf(value)] || 0;
 }
 
 /** "Desire a bit high" under the label Desire reads "Desire: a bit high". */
@@ -32,35 +64,173 @@ function inNote(id, fact) {
   return w.startsWith(`${label} `) ? w.slice(label.length + 1) : w;
 }
 
+function hoursAgoWhole(iso, now) {
+  if (!iso || !now) return null;
+  const h = Math.round((now.getTime() - Date.parse(iso)) / 3600e3);
+  return Number.isFinite(h) && h >= 1 ? h : null;
+}
+
+/** Formats one pressing need for the outgoing [body] string (dynamic time suffixes live only here, never in told.text). */
+function formatPressingItem(f, engine, now) {
+  const label = needOf(f.id).label;
+  const words = inNote(f.id, f.fact);
+  const v = uiVal(f.value);
+  if (f.id === 'hunger') {
+    if (f.fact === 'Uncomfortably full') return `${label}: ${words} (ate a heavy meal recently)`;
+    const h = hoursAgoWhole(engine && engine.lastMealAt, now);
+    return h ? `${label}: ${words} (${v}, last ate ${h} h ago)` : `${label}: ${words} (${v})`;
+  }
+  if (f.id === 'thirst') {
+    const h = hoursAgoWhole(engine && engine.lastDrinkAt, now);
+    return h ? `${label}: ${words} (${v}, last drank ${h} h ago)` : `${label}: ${words} (${v})`;
+  }
+  if (f.id === 'energy') {
+    const h = hoursAgoWhole(engine && engine.awakeSince, now);
+    if (h && f.rank === 2 && engine && engine.lastSleepHours != null && engine.lastSleepHours < 7) {
+      const slept = Math.round(engine.lastSleepHours * 10) / 10;
+      return `${label}: ${words} (${v}, awake ${h} h, slept ${slept} h last night)`;
+    }
+    return h ? `${label}: ${words} (${v}, awake ${h} h)` : `${label}: ${words} (${v})`;
+  }
+  if (f.id === 'hygiene') {
+    if (v >= 50) return `${label}: ${words} (${v})`;
+    const h = hoursAgoWhole(engine && engine.lastShowerAt, now);
+    return h ? `${label}: ${words} (${v}, last showered ${h} h ago)` : `${label}: ${words} (${v})`;
+  }
+  if (f.id === 'social') {
+    const h = hoursAgoWhole(engine && engine.lastSocialAt, now);
+    return h ? `${label}: ${words} (${v}, alone for ${h} h)` : `${label}: ${words} (${v})`;
+  }
+  return `${label}: ${words} (${v})`;
+}
+
 const older = (at, now, hours) => !at || now.getTime() - Date.parse(at) >= (hours * 60 - RENEW_BEFORE_MIN) * 60000;
 
 /**
- * The body note to send now, or null. `needs` are the Kin's needs as status.json holds them (value, told, the daily
- * count and cap); `note` the last body note sent ({ text, at }). Returns the text, the needs whose change caused it
- * (they count toward their daily cap), and every need whose words changed (all of them are in the note).
+ * The body note to send now, or null.
  * @param {{ needs: Object<string, import('./state.js').NeedState>, note: { text: string, at: string }|null,
- *   bladderToldAt: string|null, now: Date, tz: string }} input
- * @returns {{ text: string, causes: string[], changed: string[] }|null}
+ *   bladderToldAt: string|null, engine?: Partial<import('./state.js').Engine>|null, now: Date, tz: string }} input
+ * @returns {{ text: string, causes: string[], changed: string[], toldFacts: Object<string, string>,
+ *   nextRanks: Object<string, number>, alcoholTold: string, asleepNote?: boolean }|null}
  */
-export function bodyNote({ needs, note, bladderToldAt, now, tz }) {
-  const facts = NEEDS.filter((n) => needs[n.id]).map((n) => ({
-    id: n.id, value: needs[n.id].value, fact: toldFact(n.id, needs[n.id].value), before: needs[n.id].told ? needs[n.id].told.text : FINE,
-  }));
-  const changed = facts.filter((f) => f.fact !== f.before);
-  const causes = changed.filter((f) => {
-    const n = needs[f.id];
-    if (n.updatesMax !== null && n.updatesToday >= n.updatesMax) return false;
-    if (f.id === 'bladder' && f.fact !== FINE && bladderToldAt && now.getTime() - Date.parse(bladderToldAt) < BLADDER_GRACE_MIN * 60000) return false;
-    return true;
-  });
-  const pressing = facts.filter((f) => f.fact !== FINE);
-  const renew = Boolean(note) && pressing.length > 0 && older(note.at, now, BODY_TTL_HOURS);
-  if (!causes.length && !renew) return null;
+export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz }) {
   const when = clockText(now, tz);
-  const text = pressing.length
-    ? `[body, ${when}] ${pressing.map((f) => `${needOf(f.id).label}: ${inNote(f.id, f.fact)} (${Math.round(f.value)})`).join(' · ')}`
+  const wasAsleepNote = Boolean(note && note.text && note.text.includes('Currently asleep'));
+
+  // Sleep pause: pause non-bladder needs without touching their told/updatesToday, while allowing urgent bladder (< 15) through
+  if (engine && engine.asleep) {
+    const since = engine.sleepSince ? clockText(new Date(engine.sleepSince), tz) : when;
+    const bSt = needs.bladder || null;
+    const prevB = bSt && bSt.told ? bSt.told.text : FINE;
+    const prevRank = bSt ? (bSt.lastChargedRank || 0) : 0;
+    let nextB = prevB;
+    if (bSt && uiVal(bSt.value) < 15) {
+      const inGrace = Boolean(bladderToldAt) && now.getTime() - Date.parse(bladderToldAt) < BLADDER_GRACE_MIN * 60000;
+      const needsCharge = 3 > prevRank;
+      const atCap = bSt.updatesMax !== null && bSt.updatesToday >= bSt.updatesMax;
+      if (!inGrace && !(needsCharge && atCap)) nextB = 'At the limit';
+    } else if (prevB === 'At the limit') {
+      nextB = FINE;
+    }
+    const urgentBladder = Boolean(bSt && uiVal(bSt.value) < 15 && nextB === 'At the limit');
+    const bladderChanged = Boolean(bSt && nextB !== prevB);
+    if (wasAsleepNote && !bladderChanged && !older(note.at, now, BODY_TTL_HOURS)) return null;
+
+    const text = urgentBladder
+      ? `[body, ${when}] Currently asleep (since ${since}) · ${formatPressingItem({ id: 'bladder', value: bSt.value, fact: 'At the limit', rank: 3 }, engine, now)}`
+      : `[body, ${when}] Currently asleep (since ${since}).`;
+    const chargesBladder = bladderChanged && nextB === 'At the limit' && 3 > prevRank;
+    return {
+      text,
+      causes: chargesBladder ? ['bladder'] : [],
+      changed: bladderChanged ? ['bladder'] : [],
+      toldFacts: bladderChanged ? { bladder: nextB } : {},
+      nextRanks: bladderChanged ? { bladder: nextB === FINE ? 0 : 3 } : {},
+      alcoholTold: engine.alcoholTold || FINE,
+      asleepNote: true,
+    };
+  }
+
+  // Maslow physiological priority: any primary need in strong (0–14) hides mild secondary needs
+  const hasStrongPrimary = [...PRIMARY_NEEDS].some((id) => needs[id] && bandOf(needs[id].value) === 'strong');
+
+  const items = NEEDS.filter((n) => needs[n.id]).map((n) => {
+    const st = needs[n.id];
+    const before = st.told ? st.told.text : FINE;
+    const prevRank = st.lastChargedRank || 0;
+    const rawFact = toldFact(n.id, st.value, engine, now);
+    const rawRank = factRank(n.id, rawFact, st.value);
+
+    // Bladder 30m grace: freeze visible key to `before` while within grace and not recovering to FINE
+    const inGrace = n.id === 'bladder' && rawFact !== FINE && Boolean(bladderToldAt)
+      && now.getTime() - Date.parse(bladderToldAt) < BLADDER_GRACE_MIN * 60000;
+
+    let fact = inGrace ? before : rawFact;
+    let rank = inGrace ? factRank(n.id, before, st.value) : rawRank;
+    let maslowSuppressed = false;
+    if (hasStrongPrimary && SECONDARY_NEEDS.has(n.id) && rank === 1) {
+      fact = FINE;
+      rank = 0;
+      maslowSuppressed = true;
+    }
+
+    // Fix G1: returning to FINE never costs updatesToday and is never blocked by updatesMax
+    const needsCharge = fact !== FINE && rank > prevRank;
+    const atCap = st.updatesMax !== null && st.updatesToday >= st.updatesMax;
+    if (needsCharge && atCap) {
+      fact = before;
+      rank = factRank(n.id, before, st.value);
+    }
+
+    const didChange = fact !== before;
+    const triggers = didChange && !maslowSuppressed;
+    const charges = triggers && needsCharge;
+    const nextRank = maslowSuppressed ? prevRank : (fact === FINE ? 0 : rank);
+
+    return { id: n.id, value: st.value, fact, rank, before, didChange, triggers, charges, nextRank };
+  });
+
+  const hungover = Boolean(engine && isHungover(engine, now.getTime()));
+  const alcoholNow = engine ? alcoholStateOf(engine.alcoholUnits || 0, hungover) : FINE;
+  const alcoholBefore = (engine && engine.alcoholTold) || FINE;
+  const alcoholChanged = alcoholNow !== alcoholBefore;
+
+  const changed = items.filter((f) => f.didChange);
+  const causes = items.filter((f) => f.charges);
+  const anyTrigger = items.some((f) => f.triggers) || alcoholChanged || wasAsleepNote;
+
+  const pressingEntries = items.filter((f) => f.fact !== FINE).map((f) => ({
+    rank: f.rank,
+    str: formatPressingItem(f, engine, now),
+  }));
+  if (alcoholNow !== FINE && ALCOHOL_NOTES[alcoholNow]) {
+    pressingEntries.push({ rank: ALCOHOL_RANK[alcoholNow] || 1, str: `Alcohol: ${ALCOHOL_NOTES[alcoholNow]}` });
+  }
+  // Maslow sorting: strong (3) -> moderate (2) -> mild (1), preserving NEEDS order within each tier
+  pressingEntries.sort((a, b) => b.rank - a.rank);
+
+  const renew = Boolean(note) && pressingEntries.length > 0 && older(note.at, now, BODY_TTL_HOURS);
+  if (!anyTrigger && !renew) return null;
+
+  const text = pressingEntries.length
+    ? `[body, ${when}] ${pressingEntries.map((p) => p.str).join(' · ')}`
     : `[body, ${when}] Nothing pressing: every need is fine.`;
-  return { text, causes: causes.map((f) => f.id), changed: changed.map((f) => f.id) };
+
+  const toldFacts = {};
+  const nextRanks = {};
+  for (const f of changed) {
+    toldFacts[f.id] = f.fact;
+    nextRanks[f.id] = f.nextRank;
+  }
+
+  return {
+    text,
+    causes: causes.map((f) => f.id),
+    changed: changed.map((f) => f.id),
+    toldFacts,
+    nextRanks,
+    alcoholTold: alcoholNow,
+  };
 }
 
 /**

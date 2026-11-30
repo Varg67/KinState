@@ -1,7 +1,7 @@
 {
   "kin": 1,
   "name": "KinState",
-  "purpose": "Follows your Kin’s body in real time: hunger, thirst, energy and five more needs, and the cycle. Tells your Kin, as plain facts, when a need changes, and shows you the Kin’s own mood, read from the chat and never told back.",
+  "purpose": "Follows your Kin’s body in real time: hunger, thirst, energy and seven more needs, and the cycle. Tells your Kin, as plain facts, when a need changes, and shows you the Kin’s own mood, read from the chat and never told back.",
   "triggers": [
     {
       "on": "schedule",

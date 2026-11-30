@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 3 · 29 nov 2026** · o código é o KinState 0.2.0 (https://github.com/Varg67/KinState)
+**Versão 4 · 30 nov 2026** · o código é o KinState 0.3.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,27 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.2 O que mudou na versão 4 (KinState 0.3.0)
+
+O motor foi ampliado por Calidus em 29 nov e depois testado necessidade por necessidade em três auditorias (155 testes de lógica e matemática em `tests/needs/`, mais os do projeto). As regras e números completos estão em `src/core/engine.js` e `src/core/bootstrap.js`; aqui fica o que muda o desenho.
+
+| Mudança | Seção | Status |
+|---|---|---|
+| **10 necessidades:** entram **Solitude** (espaço sozinho, o espelho do Social) e **Mental** (foco e fôlego cognitivo) | 6.9, 6.10 | Feito |
+| **A primeira pergunta virou JSON** (diretiva fora da história, como o mood); Diversão, Mental e saúde passam a ser perguntados | 5.4 | Feito |
+| **`full_meal`**: a última refeição de verdade, separada do último lanche | 5.4, 6.1 | Feito (fecha a decisão do `Last full meal`) |
+| Álcool em unidades (tolerância, estômago vazio, embriaguez, ressaca), cafeína com doses decrescentes e uma "queda" 4 h depois | 6.2, 6.3 | Feito |
+| Ficha nova: idade, apetite, hábito de beber água, tolerância ao álcool, sono leve/pesado, organização, tédio, turno de trabalho, carga, resiliência mental | 11 | Feito |
+| Taxas base revistas: Sede 7/h, Bexiga 12/h; cada taxa tem piso e teto | 6 | Feito |
+| Hábito de beber água: hydrated ×0,85 · normal ×1 · forgets-to-drink ×1,2 na Sede (também na estimativa inicial) | 6.2 | Feito |
+| "Acordado" na primeira pergunta dentro do horário de sono vale **2 h**; depois o Kin dorme pela agenda | 6.3 | Feito (revise o número) |
+| Cochilo informado na primeira pergunta dura **cerca de 1,5 h** no total | 6.3 | Feito (revise o número) |
+| Suado sai sozinho depois de **4 h**, sujo depois de **12 h**; suor novo ou um acidente reiniciam o relógio | 6.5 | Feito (revise os números) |
+| Suor −20, sujeira −22 na Higiene; banho não mexe mais na Bexiga | 6.4, 6.5 | Feito |
+| Turno noturno pertence ao dia em que começa | 6.10 | Feito |
+| A parte da queda do café que cai durante o sono é absorvida por ele; o resto é sentido depois, espalhado | 6.3 | Feito |
+| **Ainda falta a leitura em cena:** as funções de recarga (refeição, bebida, banho, diversão, conversa, intimidade) existem e estão testadas, mas o programa ainda não as chama | 12.3 | Próxima decisão |
 
 ---
 
@@ -249,12 +270,12 @@ Na primeira ativação, o sistema não sabe o estado do Kin. Por isso faz uma pe
 
 ```mermaid
 flowchart TD
-    A[Primeira ativação] --> B[Pergunta em lacunas<br/>inglês, uma linha por item]
-    B --> C[Kin preenche só as linhas]
-    C --> D[Parser extrai os campos]
-    D --> E{Linha válida?}
+    A[Primeira ativação] --> B[Diretiva fora da história<br/>JSON numa linha, em inglês]
+    B --> C[Kin responde o JSON]
+    C --> D[Parser lê cada chave]
+    D --> E{Chave válida?}
     E -- sim --> F[Valor inicial da necessidade]
-    E -- não --> G[Repete só aquela linha 1 vez<br/>senão usa o padrão 70]
+    E -- não --> G[Repete só aquelas chaves 1 vez<br/>senão usa o padrão 70]
     G --> F
     F --> H[Sistema roda sozinho]
 ```
@@ -273,32 +294,40 @@ flowchart TD
 
 ### 5.4 Template combinado
 
+Gerado pelo código (`buildBootstrapQuestion` em `src/core/prompts.js`); um teste confere que este bloco é igual ao que o app manda. `the character` é trocado pelo nome do Kin; a chave `desire` sai quando a libido é "nenhuma", e a opção `allergy` só aparece se a ficha tiver alergias.
+
 ```
-Reply with only these lines, no other text.
-Answer about yourself at this moment in the story. Fill in one line per item. Choose one option in each list. Give times in hours ago: 0 means just now, and 0.5 means half an hour ago. Estimates are fine.
+[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as the character speaking: no *actions*, no dialogue, no narration.]
+English only: every key and value in English, whatever language the chat is in.
+Task: you are the character right now, as of the latest chat message. Report your physical and daily state so the tracker can initialize. Estimate realistic values for your routine and time of day when unmentioned (never null or "unknown"). Give all h/*_h fields as bare numbers >= 0 in hours (0 = now, 0.25 = 15 min, 0.5 = 30 min; no units or ~).
 
-Last food eaten: ___ | Hours ago: ___ | Portion: snack / light / normal / heavy
-Last drink: ___ | Hours ago: ___ | Amount consumed: sip / glass / bottle / large | Type: regular / caffeinated / alcoholic
-Main sleep: ___ h | Main sleep ended: ___ h ago / still sleeping | Sleep quality: poor / okay / great | Naps since: ___ h total
-Last bathroom: ___ hours ago
-Last shower: ___ hours ago | Since then: mostly resting / ordinary activity / got sweaty
-Last social interaction with someone other than the user: ___ hours ago | Time spent: short / medium / long
-Current sexual desire: none / low / moderate / high
+Format: minified JSON only, on one line; no code fence or extra text. Use exact option words:
+- "full_meal": {"h": <hours since last light/normal/heavy meal>, "portion": "light"|"normal"|"heavy"}
+- "food": {"name": "<last thing eaten, max 4 words>", "h": <hours ago>, "portion": "snack"|"light"|"normal"|"heavy", "profile": "sugary"|"balanced"|"rich"} (already eaten only; if no snack since full_meal, put that meal here with the same h and portion)
+- "drink": {"name": "<last drink, max 4 words>", "h": <hours ago>, "amount": "sip"|"glass"|"bottle"|"large", "type": "regular"|"caffeinated"|"alcoholic", "alcohol": "none"|"light"|"medium"|"strong"} (already consumed; if caffeinated+alcoholic, use "alcoholic"; alcohol is "none" unless alcoholic: light=beer/cider, medium=wine, strong=spirits/cocktails)
+- "sleep": {"state": "awake"|"main_sleep"|"napping", "slept_h": <hours of last main sleep, or hours slept so far if main_sleep>, "ended_h": <hours since main sleep ended, or 0 if main_sleep>, "quality": "poor"|"okay"|"great", "naps_h": <nap hours since main sleep ended, including current nap>}
+- "bathroom_h": <hours since last toilet use>
+- "hygiene": {"shower_h": <hours since last shower/bath>, "since": "resting"|"ordinary"|"sweaty"|"dirty"} (worst since that shower: dirty > sweaty > ordinary > resting)
+- "social": {"state": "alone"|"interacting", "h": <hours since last interaction ended if alone, OR hours into current waking interaction>, "mode": "none"|"text"|"call"|"in_person"|"group", "tone": "none"|"warm"|"casual"|"tense"} (include the person; 3+ people = "group"; if "alone", mode and tone are "none")
+- "fun": "engaged"|"okay"|"restless"|"bored" (enjoyment/stimulation now, engaged down to bored)
+- "mental": "fresh"|"okay"|"foggy"|"drained" (cognitive focus/stamina now, not mood or sleepiness)
+- "desire": "none"|"low"|"moderate"|"high" (sexual desire now)
+- "health": "healthy"|"cold"|"flu"|"stomach"|"headache"|"allergy" (illness/symptom only, not hunger or period cramps)
 
-Food and drink: include snacks and small drinks. If you're eating or drinking now, count only what you've consumed so far.
-Portion: snack = a few bites or a piece of fruit, light = a small meal, normal = a regular meal for you, heavy = a large meal or full seconds.
-Amount consumed: sip = a few sips, glass = about a glass or small cup, bottle = about 500 ml, large = about 1 liter or more. Pick the closest amount.
-Type: regular = water, juice, milk, or decaf. Caffeinated includes coffee, caffeinated tea, cola, and energy drinks. Alcoholic includes beer, wine, and spirits.
-Main sleep = your most recent main sleep, even if it was during the day. If you are still in it, give the hours slept so far.
-Sleep quality: poor = restless or often interrupted, okay = usual for you, great = especially restful.
-Shower: choose got sweaty if you got sweaty at any point since your last shower.
-Social: give hours since the interaction ended, or 0 if it is ongoing. Count time spent so far. Short = under 30 min, medium = 30 min to under 2 h, long = 2 h or more.
-Sexual desire: none = absent, low = faint and in the background, moderate = clearly noticeable and easy to set aside, high = strong and keeps drawing your attention.
+Definitions:
+- portion: snack = a few bites/fruit, light = small meal, normal = regular meal, heavy = large meal/seconds.
+- profile: sugary = sweets/pastry/candy, balanced = protein/veg/grains/fruit, rich = fried/fatty/creamy/fast food.
+- amount: sip = a few sips, glass = 250ml cup/glass, bottle = 500ml, large = 1L+.
+- type: regular = water/juice/milk/decaf/herbal; caffeinated = coffee/tea/matcha/cola/energy drink.
+- since: dirty = mud/grime/mess/blood; sweaty = workout/heat/exertion/intimacy.
+The example shows format only; never copy its values.
+Example: {"full_meal":{"h":4,"portion":"normal"},"food":{"name":"pear slices","h":1,"portion":"snack","profile":"balanced"},"drink":{"name":"barley tea","h":1.5,"amount":"glass","type":"regular","alcohol":"none"},"sleep":{"state":"awake","slept_h":7.5,"ended_h":6,"quality":"okay","naps_h":0},"bathroom_h":2,"hygiene":{"shower_h":6.5,"since":"ordinary"},"social":{"state":"interacting","h":0.25,"mode":"in_person","tone":"casual"},"fun":"okay","mental":"fresh","desire":"low","health":"healthy"}
+[END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.
 ```
 
-- A linha da Diversão (`Last fun`) saiu da pergunta inicial (proposta, seção 6.6).
+- Diversão e Mental voltam a ser perguntados (0.3.0), em quatro palavras cada: Diversão engaged 85 · okay 62 · restless 36 · bored 16; Mental fresh 85 · okay 62 · foggy 36 · drained 16.
 - A linha `Current sexual desire` só é enviada se a ficha tiver libido diferente de "nenhuma".
-- **Proposta de formato:** trocar as linhas pelo formato do Clotheskin (diretiva fora da história + JSON numa linha), já testado com o Polaris. O template do Mood (seção 10) já usa esse formato.
+- **Formato (0.3.0):** diretiva fora da história + JSON numa linha, o mesmo do Clotheskin e do mood (seção 10). Substituiu as linhas da versão 3.
 
 ### 5.5 Teste antes de fechar
 
@@ -306,7 +335,7 @@ Mandar a pergunta umas 10 vezes, com Kins diferentes, e contar quantas respostas
 
 ---
 
-## 6. As 8 necessidades
+## 6. As 10 necessidades
 
 ### 6.1 Fome
 
@@ -352,6 +381,8 @@ O nome do alimento não entra no cálculo, mas fica guardado como contexto.
 
 Com a mesma taxa, o hábito muda tudo: bebendo 6 vezes por dia, a faixa muda 2 vezes; bebendo 4, muda 13.
 
+**Na 0.3.0:** a taxa base é 7/h (piso 4, teto 14). O hábito de beber água da ficha multiplica: hydrated ×0,85 · normal ×1 · forgets-to-drink ×1,2, também na estimativa da primeira pergunta. Álcool recente ×1,3 por 2,5 h.
+
 ### 6.3 Energia
 
 | Parâmetro | Valor |
@@ -391,6 +422,12 @@ Os multiplicadores se acumulam, com piso de 0,6. "Café" e "álcool" contam se o
 
 **Café na conversão inicial (0.2.0):** o +10 de Energia só entra se a bebida com cafeína veio depois do fim do `Main sleep`.
 
+**Na 0.3.0, a primeira pergunta e o sono:**
+- Se o Kin diz que está **acordado** dentro do horário de sono da ficha, esse "acordado" vale por **2 h**; depois ele dorme pela agenda. (Antes, ficava acordado a noite toda.)
+- Se diz que está **cochilando**, o cochilo dura **cerca de 1,5 h** no total (pelo menos mais 15 min); se terminar dentro do horário de sono, vira o sono da noite.
+- O despertar por exaustão (depois de 3 h e Energia 35) e o despertar do sono informado (Energia 95) olham o valor mostrado na tela.
+- Café tomado dormindo não dá energia nem cria a "queda"; a parte da queda que cai durante o sono é absorvida por ele, e o resto é sentido depois de acordar, espalhado.
+
 ### 6.4 Bexiga
 
 | Parâmetro | Valor |
@@ -424,7 +461,7 @@ As opções separam o ritmo do dia do suor. `got sweaty` tem prioridade: basta t
 
 **Conversão.** mostly resting ×0,8 · ordinary activity ×1,0 · got sweaty ×1,0 com −20. Exemplo: banho há 26 h, atividade comum → 100 − 8 × 1,5 − 18 × 3 = **34**.
 
-**Adiado (0.2.0):** o fato "suado até o banho". Sem a leitura em cena, o app não sabe quando o banho acontece, e o fato nunca sairia. O −20 já vale.
+**Suado e sujo (0.3.0):** o estado `sweaty` (−20) ou `dirty` (−22) é contado ao Kin e freia o Desejo (×0,6). Como o app ainda não sabe quando o banho acontece, o estado sai sozinho: **suado depois de 4 h, sujo depois de 12 h** (o valor da Higiene não volta). Suor novo, intimidade ou um acidente da bexiga reiniciam o relógio. Banho e `freshen_up` limpam os dois.
 
 ### 6.6 Diversão
 
@@ -507,6 +544,16 @@ O Desejo é um impulso do próprio Kin, e **não precisa ter o usuário como alv
 **Caso limite da régua.** O Desejo é metade corpo, metade mente. A parte que depende do tempo e do ciclo passa no primeiro teste, mas "desejo alto" encosta numa interpretação. Na weak, ele continua sendo enviado como fato, e quem decide é o LLM. **Observar nos testes:** se o comportamento do Kin parecer puxado pelo sistema, e não pela personagem, o Desejo vira espelho, como o Mood.
 
 ---
+
+### 6.9 Solitude (0.3.0)
+
+O espelho do Social: o espaço para ficar sozinho. Sobe **+12/h sozinho** e **+10/h dormindo**; cai **8/h interagindo** (texto ×0,4, grupo ×1,6; introvertido ×1,5, extrovertido ×0,5; tom tenso ×1,5; intimidade confortável em pessoa ×0,6), com piso 2 e teto 20. Até 45 min depois da última conversa fica parado (o "desacelerar"). Fatos: *Could use some quiet space* · *Socially drained, needs alone time* · *Overstimulated, really needs to be alone*.
+
+**Limitação atual:** sem a leitura em cena, o app só sabe da conversa que a primeira pergunta contou. Depois de 45 min o Kin fica "sozinho" para sempre: Solitude vai a 100 e o Social nunca pausa.
+
+### 6.10 Mental (0.3.0)
+
+Foco e fôlego cognitivo, não humor nem sono. Cai **3,5/h** acordado (sensível ×1,2, resiliente ×0,8), mais no **horário de trabalho** da ficha (carga leve ×1,1, moderada ×1,4, pesada ×1,7) ou em cena de foco/esforço; um conflito tenso vale ×1,6. O desgaste do corpo soma (bexiga, ressaca, doença, energia baixa, álcool, fome e sede prolongadas, as outras necessidades no fundo, TPM/período), com teto ×1,8. Piso 1,5, teto 14. Recupera **+10/h × qualidade dormindo** e **+8/h em descanso quieto** (dividido pelo desgaste). Um turno noturno (22:00–06:00) pertence ao dia em que começa: a sexta entra no sábado de manhã, e a madrugada de segunda não é turno se o domingo foi folga.
 
 ## 7. Saúde
 
