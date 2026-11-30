@@ -96,10 +96,12 @@ test('applyMeal: portions, cap at 100, stuffed, stomach absorption, Thirst side 
 
 test('applyMeal: overflow exactly 30 sets stuffed, 29 does not; stomach absorption by stage', () => {
   const at = D('2026-11-29T12:00:00Z');
-  const s = eng(); applyMeal({ values: { hunger: 70 }, state: s, portion: 'normal', at });
-  assert.equal(s.stuffedUntil, '2026-11-29T14:00:00.000Z', '70+60−100 = 30');
-  const s2 = eng(); applyMeal({ values: { hunger: 69 }, state: s2, portion: 'normal', at });
+  const s = eng(); applyMeal({ values: { hunger: 50 }, state: s, portion: 'heavy', at });
+  assert.equal(s.stuffedUntil, '2026-11-29T14:00:00.000Z', '50+80−100 = 30');
+  const s2 = eng(); applyMeal({ values: { hunger: 49 }, state: s2, portion: 'heavy', at });
   assert.equal(s2.stuffedUntil, null);
+  const s2b = eng(); applyMeal({ values: { hunger: 70 }, state: s2b, portion: 'normal', at });
+  assert.equal(s2b.stuffedUntil, null, 'a normal meal stuffs only from Hunger 80 up');
   assert.equal(applyMeal({ values: { hunger: 0 }, state: eng(), portion: 'normal', health: { condition: 'stomach', stage: 'peak' }, at }), 30);
   assert.equal(applyMeal({ values: { hunger: 0 }, state: eng(), portion: 'normal', health: { condition: 'stomach', stage: 'start' }, at }), 45);
   const s3 = eng({ starvingSince: '2026-11-29T10:00:00Z' });

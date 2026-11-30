@@ -386,18 +386,19 @@ test('Need 9 (Mental) & Need 10 (Desire): max(scene, tense), quiet_rest / m_corp
   });
   assert.equal(argRate.perHour, -6.3);
 
-  // Quiet rest under severe flu + hangover + bladder<15 (m_corpo = 1.8) recovers at +4.44/h (< +6.0/h poor sleep)
-  const distressedRest = rateOf('mental', {
+  // Quiet rest under severe flu + hangover + low Energy (m_corpo 1.63) recovers at +4.89/h; with Bladder < 15, none
+  const restMoment = (bladder) => ({
     asleep: false,
     sleepQuality: 1,
-    values: { bladder: 10, energy: 20 },
+    values: { bladder, energy: 20 },
     health: { condition: 'flu', stage: 'peak' },
     phase: null,
     profile: prof(),
     state: eng({ cognitiveMode: 'quiet_rest', hungoverUntil: '2026-11-29T18:00:00Z', alcoholUnits: 0 }),
     at: t,
   });
-  assert.equal(distressedRest.perHour, 4.44);
+  assert.equal(rateOf('mental', restMoment(50)).perHour, 4.89);
+  assert.equal(rateOf('mental', restMoment(10)).perHour, 0);
 
   // D-1: Healthy 62yo low-libido on period stays >= 0.3 (-0.63/h), while Flu + Energy<15 + Bladder<15 drops to -0.036/h
   assert.equal(rateOf('desire', {

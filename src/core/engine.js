@@ -126,7 +126,7 @@ export function isProlongedThirst(values, state, atMs) {
  *  - 'holdover': silenceMin in (activeLimit, 45m] -> Solitude 0/h
  *  - 'alone': no recent chat or silenceMin > 45m -> Solitude +12/h, Social decays
  */
-function interactionPhase(state, atMs) {
+export function interactionPhase(state, atMs) {
   if (!state || !state.lastChatActivityAt || !state.socialMode || state.socialMode === 'none') return 'alone';
   const silenceMin = (atMs - Date.parse(state.lastChatActivityAt)) / 60000;
   if (silenceMin < 0) return 'alone';
@@ -152,7 +152,10 @@ function energyAgeMult(age) {
   return 1.0;
 }
 
-/** Unified additive bodily strain factor for Mental: capped at 1.8, never double-multiplied. */
+/**
+ * Unified bodily strain factor for Mental: the discomforts add up, then a smooth curve toward 1.9 (0.4 gives 1.32,
+ * 0.8 gives 1.53, 1.5 gives 1.73), so a fourth discomfort still weighs instead of hitting a flat cap.
+ */
 export function mentalBodyFactor(m, atMs) {
   const s = m.state || {};
   const val = (k) => (m.values && m.values[k] !== undefined ? uiVal(m.values[k]) : 70);
@@ -173,7 +176,34 @@ export function mentalBodyFactor(m, atMs) {
   if (val('hygiene') < 15) sum += 0.10;
   if (m.phase === 'pms') sum += 0.10;
   else if (m.phase === 'period') sum += 0.10;
-  return Math.min(1.8, 1 + sum);
+  return 1 + 0.9 * (1 - Math.exp(-sum / 0.9));
+}
+
+/** The awake quiet-rest recovery never beats a night's sleep: at most 10 / h × the sleep quality. */
+const QUIET_REST_GAIN = 8;
+
+/** Social gain per hour while in an active conversation (instead of only pausing the drop). */
+export const SOCIAL_LIVE_GAIN = 20;
+
+/** The live Social gain's multiplier: mode × tone × 0.7 in person while unwashed or sweaty. */
+function socialLiveMult(s, values) {
+  const mode = s.socialMode;
+  let mult = (MODE_SOCIAL[mode] ?? 1.0) * (TONE_SOCIAL[s.socialTone] ?? 1.0);
+  if ((mode === 'in_person' || mode === 'group') && ((values.hygiene !== undefined && uiVal(values.hygiene) < 25) || (s.soilState && s.soilState !== 'clean'))) {
+    mult *= 0.7;
+  }
+  return mult;
+}
+
+/**
+ * How much of a positive Mental cross-gain (fun, company, intimacy) lands: none while Tipsy or worse, or socially
+ * drained in company; half when tired. `snap` is the values before the turn, so an act's own cost never gates its gain.
+ */
+export function mentalGainMult(snap, state, inSocial = false) {
+  if ((state.alcoholUnits || 0) >= 2.0) return 0;
+  if (inSocial && snap.solitude !== undefined && uiVal(snap.solitude) < 20) return 0;
+  if (snap.energy !== undefined && uiVal(snap.energy) < 25) return 0.5;
+  return 1;
 }
 
 // ------------------------------------------------------------ rateOf (all 10 needs)
@@ -257,9 +287,19 @@ export function rateOf(id, m) {
     const mCorpo = mentalBodyFactor(m, atMs);
     const cogMode = s.cognitiveMode || 'ordinary';
     if (cogMode === 'quiet_rest') {
-      const gain = round(8 / mCorpo, 2);
-      const factors = [{ label: 'Quiet rest', value: '+8 / h' }];
+      const factors = [{ label: 'Quiet rest', value: `+${rateText(QUIET_REST_GAIN)}` }];
+      if ((s.alcoholUnits || 0) >= 2.0 || val('bladder') < 15) {
+        factors.push({ label: (s.alcoholUnits || 0) >= 2.0 ? alcState : 'Bladder below 15', value: 'no rest' });
+        factors.push({ label: 'Now', value: '0 / h' });
+        return { perHour: 0, factors };
+      }
+      let gain = round(QUIET_REST_GAIN / mCorpo, 2);
       if (mCorpo > 1) factors.push({ label: 'Bodily strain', value: `÷ ${round(mCorpo)}` });
+      const sleepCap = round(rule.sleepGain * (s.sleepQuality ?? s.lastSleepQuality ?? 1), 2);
+      if (sleepCap < gain) {
+        gain = sleepCap;
+        factors.push({ label: 'No more than sleep gives', value: `+${rateText(sleepCap)}` });
+      }
       factors.push({ label: 'Now', value: `+${rateText(gain)}` });
       return { perHour: gain, factors };
     }
@@ -327,25 +367,31 @@ export function rateOf(id, m) {
     if (val('mental') < 25) applyBrake('Mental below 25', 0.5);
     if (m.health) applyBrake(CONDITIONS[m.health.condition], strength(SICK_DESIRE, m.health.stage));
     if (alcState === 'Very drunk') applyBrake('Very drunk', 0.3);
+    else if (alcState === 'Drunk') applyBrake('Drunk', 0.6);
     else if (hungover) applyBrake('Hungover', 0.3);
     if (val('bladder') < 15) applyBrake('Bladder below 15', 0.2);
     if (activeUntil(s.stuffedUntil, atMs)) applyBrake('Stuffed', 0.7);
-    if (val('hygiene') < 20 || (s.soilState && s.soilState !== 'clean')) {
-      applyBrake(s.soilState === 'sweaty' ? 'Sweaty' : s.soilState === 'dirty' ? 'Dirty' : 'Hygiene below 20', 0.6);
-    }
+    // Sweat alone does not brake Desire; being really unwashed or dirty does.
+    if (s.soilState === 'dirty') applyBrake('Dirty', 0.6);
+    else if (val('hygiene') < 20) applyBrake('Hygiene below 20', 0.6);
     rate = round(Math.min(rule.ceiling, rate), 4);
     factors.push({ label: 'Awake (paused asleep)', value: timesText(1) });
     factors.push({ label: 'Now', value: rateText(rate) });
     return { perHour: -rate, factors };
   }
 
-  // 7. Social paused while interacting or asleep
+  // 7. Social refills while in an active conversation
   if (id === 'social' && !m.asleep && interactionPhase(s, atMs) === 'active') {
-    return { perHour: 0, factors: [
-      { label: 'Base rate', value: rateText(rule.rate) },
-      { label: 'Interacting', value: 'paused' },
-      { label: 'Now', value: '0 / h' },
-    ] };
+    const factors = [{ label: 'In company', value: `+${rateText(SOCIAL_LIVE_GAIN)}` }];
+    const modeMult = MODE_SOCIAL[s.socialMode] ?? 1.0;
+    if (modeMult !== 1) factors.push({ label: 'By text', value: timesText(modeMult) });
+    const toneMult = TONE_SOCIAL[s.socialTone] ?? 1.0;
+    if (toneMult !== 1) factors.push({ label: `${s.socialTone.charAt(0).toUpperCase()}${s.socialTone.slice(1)} tone`, value: timesText(toneMult) });
+    const mult = socialLiveMult(s, m.values || {});
+    if (round(mult, 6) !== round(modeMult * toneMult, 6)) factors.push({ label: 'Unwashed or sweaty', value: timesText(0.7) });
+    const gain = round(SOCIAL_LIVE_GAIN * mult, 4);
+    factors.push({ label: 'Now', value: `+${rateText(gain)}` });
+    return { perHour: gain, factors };
   }
 
   // 1–7: Hunger, Thirst, Energy (awake), Bladder, Hygiene, Fun, Social
@@ -359,10 +405,12 @@ export function rateOf(id, m) {
     if (activeUntil(s.mealProfileUntil, atMs) && s.mealProfile && MEAL_PROF_MULT[s.mealProfile] && MEAL_PROF_MULT[s.mealProfile] !== 1) {
       apply(s.mealProfile === 'sugary' ? 'Sugary food' : 'Rich meal', MEAL_PROF_MULT[s.mealProfile]);
     }
+    if (activeUntil(s.postWorkoutHungerUntil, atMs)) apply('After a workout', POST_WORKOUT_MULT);
   } else if (id === 'thirst') {
     const habit = HYDRATION_MULT[m.profile.hydration] ?? 1.0;
     if (habit !== 1) apply(m.profile.hydration === 'hydrated' ? 'Drinks water often' : 'Forgets to drink', habit);
-    if (activeUntil(s.alcoholDehydrateUntil, atMs)) apply('Recent alcohol', 1.3);
+    if (activeUntil(s.alcoholDehydrateUntil, atMs) || (s.alcoholUnits || 0) >= 0.8) apply('Recent alcohol', 1.3);
+    if (activeUntil(s.postWorkoutThirstUntil, atMs)) apply('After a workout', POST_WORKOUT_MULT);
   } else if (id === 'energy') {
     const eAge = energyAgeMult(m.profile.age);
     if (eAge !== 1) apply(m.profile.age >= 60 ? 'Age 60+' : 'Age 50+', eAge);
@@ -503,7 +551,10 @@ export function applyMeal({ values, state, portion, mealProfile = 'balanced', fo
   const overflow = Math.max(0, current + gain - 100);
   values.hunger = round(clamp(current + gain, 0, 100), 6);
   if (uiVal(values.hunger) >= 30) state.starvingSince = null;
-  if (overflow >= 30) state.stuffedUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
+  // Stuffed takes a real overflow from a meal big enough for it: a light salad on a full stomach is not that.
+  if (overflow >= 30 && (portion === 'heavy' || (portion === 'normal' && uiVal(current) >= 80))) {
+    state.stuffedUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
+  }
   state.lastMealAt = at.toISOString();
   if (food) state.lastFood = oneLine(food, 40);
   if (mealProfile === 'sugary') {
@@ -590,8 +641,11 @@ export function applySessionCredit(session, duration, at) {
   return { delta, session: { credited: Math.max(prev, target), updatedAt: at.toISOString() } };
 }
 
-/** Applies a leisure/fun session with delta-crediting and cross-need links. */
-export function applyFunActivity({ values, state, engagement, duration, inSocialEvent = false, health = null, at }) {
+/**
+ * Applies a leisure/fun session with delta-crediting and cross-need links. `snapshot`: the values the gates read
+ * (the turn's values before any of its events, from applySceneEvents).
+ */
+export function applyFunActivity({ values, state, engagement, duration, inSocialEvent = false, health = null, at, snapshot = values }) {
   if (engagement === 'boring') {
     state.boringUntil = new Date(at.getTime() + 3600e3).toISOString();
     state.funSession = null;
@@ -602,23 +656,27 @@ export function applyFunActivity({ values, state, engagement, duration, inSocial
   const { delta, session } = applySessionCredit(state.funSession, duration, at);
   state.funSession = session;
   if (!delta) return 0;
-  if ((values.energy !== undefined && uiVal(values.energy) < 20)
-    || (values.mental !== undefined && uiVal(values.mental) < 20)
+  if ((snapshot.energy !== undefined && uiVal(snapshot.energy) < 20)
+    || (snapshot.mental !== undefined && uiVal(snapshot.mental) < 20)
     || (health && health.condition === 'headache')) {
     mult *= 0.6;
   }
-  if (inSocialEvent && values.solitude !== undefined && uiVal(values.solitude) < 15) mult *= 0.5;
+  if (inSocialEvent && snapshot.solitude !== undefined && uiVal(snapshot.solitude) < 15) mult *= 0.5;
   const gain = round(delta * mult, 2);
   if (values.fun !== undefined) values.fun = round(clamp(values.fun + gain, 0, 100), 6);
   if (values.mental !== undefined) {
-    const mentalGain = round(delta * (engagement === 'loved' ? 0.625 : 0.4), 2);
+    const mentalGain = round(delta * (engagement === 'loved' ? 0.625 : 0.4) * mentalGainMult(snapshot, state, inSocialEvent), 2);
     values.mental = round(clamp(values.mental + mentalGain, 0, 100), 6);
   }
   return gain;
 }
 
-/** Applies a social interaction session with delta-crediting and sets active holdover state for Solitude. */
-export function applySocialActivity({ values, state, mode = 'in_person', tone = 'casual', duration = 'short', intimateComfort = false, at }) {
+/**
+ * Applies a social interaction session with delta-crediting and sets active holdover state for Solitude.
+ * The session's ledger is shared with the live gain (simulate adds SOCIAL_LIVE_GAIN × hours to `credited` while the
+ * conversation is active), so a duration reported for time already refilled live adds only what is left of it.
+ */
+export function applySocialActivity({ values, state, mode = 'in_person', tone = 'casual', duration = 'short', intimateComfort = false, at, snapshot = values }) {
   state.lastSocialAt = at.toISOString();
   state.lastChatActivityAt = at.toISOString();
   if (!state.inSocialSince) state.inSocialSince = at.toISOString();
@@ -628,14 +686,10 @@ export function applySocialActivity({ values, state, mode = 'in_person', tone = 
   const { delta, session } = applySessionCredit(state.socialSession, duration, at);
   state.socialSession = session;
   if (!delta) return 0;
-  let mult = (MODE_SOCIAL[mode] ?? 1.0) * (TONE_SOCIAL[tone] ?? 1.0);
-  if ((mode === 'in_person' || mode === 'group') && ((values.hygiene !== undefined && uiVal(values.hygiene) < 25) || (state.soilState && state.soilState !== 'clean'))) {
-    mult *= 0.7;
-  }
-  const gain = round(delta * mult, 2);
+  const gain = round(delta * socialLiveMult(state, snapshot), 2);
   if (values.social !== undefined) values.social = round(clamp(values.social + gain, 0, 100), 6);
   if (tone === 'warm' && values.mental !== undefined) {
-    values.mental = round(clamp(values.mental + round(delta * 0.25, 2), 0, 100), 6);
+    values.mental = round(clamp(values.mental + round(delta * 0.25 * mentalGainMult(snapshot, state, true), 2), 0, 100), 6);
   }
   return gain;
 }
@@ -669,8 +723,42 @@ export function applyHygiene({ values, state, action, at }) {
   }
 }
 
-/** Applies full intimacy or solo relief on Desire and cross-linked needs. */
-export function applyIntimacy({ values, state, profile, kind = 'intimacy', at }) {
+/** A workout's Energy cost by intensity, and its after-effects on the Hunger and Thirst rates. */
+export const EXERCISE_ENERGY = { light: 8, moderate: 15, intense: 25 };
+export const EXERCISE_FOCUSES = ['cardio', 'general', 'strength'];
+export const POST_WORKOUT_MULT = 1.25;
+export const POST_WORKOUT_THIRST_H = 2;
+export const POST_WORKOUT_HUNGER_H = 2.5;
+const EXERCISE_THIRST = 15;
+const EXERCISE_MENTAL = 10;
+
+/**
+ * Applies a workout: Energy by intensity; moderate and intense also sweat and take Thirst at once; any workout makes
+ * Hunger and Thirst drop faster for a while. Its +Mental (light and moderate only: an intense one leaves no headroom)
+ * is gated on `snapshot`, so the workout's own Energy cost does not halve it. `focus` is only kept, for the future
+ * Physical subsystem. An unknown intensity applies nothing.
+ * @returns {boolean} whether it was applied
+ */
+export function applyExercise({ values, state, intensity, focus = 'general', at, snapshot = { ...values } }) {
+  // own keys only: an intensity such as 'constructor' would read an inherited function and make Energy NaN
+  if (!Object.prototype.hasOwnProperty.call(EXERCISE_ENERGY, intensity)) return false;
+  const cost = EXERCISE_ENERGY[intensity];
+  if (values.energy !== undefined) values.energy = round(clamp(values.energy - cost, 0, 100), 6);
+  if (intensity !== 'light') {
+    applyHygiene({ values, state, action: 'sweaty', at });
+    if (values.thirst !== undefined) values.thirst = round(clamp(values.thirst - EXERCISE_THIRST, 0, 100), 6);
+  }
+  state.postWorkoutThirstUntil = new Date(at.getTime() + POST_WORKOUT_THIRST_H * 3600e3).toISOString();
+  state.postWorkoutHungerUntil = new Date(at.getTime() + POST_WORKOUT_HUNGER_H * 3600e3).toISOString();
+  if (intensity !== 'intense' && values.mental !== undefined) {
+    values.mental = round(clamp(values.mental + EXERCISE_MENTAL * mentalGainMult(snapshot, state), 0, 100), 6);
+  }
+  state.lastExercise = { at: at.toISOString(), intensity, focus: EXERCISE_FOCUSES.includes(focus) ? focus : 'general' };
+  return true;
+}
+
+/** Applies full intimacy or solo relief on Desire and cross-linked needs (its +Mental gated on `snapshot`). */
+export function applyIntimacy({ values, state, profile, kind = 'intimacy', at, snapshot = { ...values } }) {
   if (kind === 'solo') {
     if (values.desire !== undefined) values.desire = round(clamp(values.desire + 70, 0, 100), 6);
     if (values.desire !== undefined && uiVal(values.desire) >= 15) state.highDesireSince = null;
@@ -684,8 +772,78 @@ export function applyIntimacy({ values, state, profile, kind = 'intimacy', at })
   if (values.hygiene !== undefined) values.hygiene = round(clamp(values.hygiene - 15, 0, 100), 6);
   if (state.soilState !== 'dirty') { state.soilState = 'sweaty'; state.soilSince = at.toISOString(); } // fresh sweat restarts the 4 h
   if (values.thirst !== undefined) values.thirst = round(clamp(values.thirst - 10, 0, 100), 6);
-  if (values.mental !== undefined) values.mental = round(clamp(values.mental + 15, 0, 100), 6);
+  if (values.mental !== undefined) values.mental = round(clamp(values.mental + 15 * mentalGainMult(snapshot, state), 0, 100), 6);
   if (values.fun !== undefined) values.fun = round(clamp(values.fun + 15, 0, 100), 6);
+}
+
+/**
+ * One turn's events applied together, in a fixed order so the result does not depend on the order they were read:
+ * hygiene and bathroom, then the meal (so a drink with it sees the fuller stomach), then drinks, then ONE dominant
+ * activity: intimacy, else exercise, else fun and social (one tier: a party is both, and its +Mental is the larger of
+ * the two, not their sum). Every gate on a gain reads the values from before the turn.
+ * A workout outranks fun and social so it is not also counted as a leisure session; one with an unknown intensity is
+ * ignored, so a malformed workout cannot erase a real fun or social event of the same turn.
+ * @param {{ values: Object<string, number>, state: Partial<Engine>, profile: Profile, health?: { condition: string, stage: string }|null,
+ *   events: Array<{ kind: 'hygiene'|'bathroom'|'meal'|'drink'|'intimacy'|'exercise'|'fun'|'social' } & Object<string, any>>, at: Date }} input
+ * @returns {{ applied: string[] }}
+ */
+export function applySceneEvents({ values, state, profile, health = null, events = [], at }) {
+  const snapshot = { ...values };
+  const applied = [];
+  const of = (kind) => events.filter((e) => e && e.kind === kind);
+
+  const intimacy = of('intimacy')[0];
+  const exercise = of('exercise').find((e) => Object.prototype.hasOwnProperty.call(EXERCISE_ENERGY, e.intensity));
+  // A workout or intimacy in the turn: washing is what ends it (trained, then showered), so it goes last. The act's
+  // own sweat is the turn's only sweat: a separate "sweaty" event in the same turn is the same sweat, not a second one.
+  const washLast = Boolean(intimacy || exercise);
+  const actSweats = Boolean(intimacy) || Boolean(exercise && exercise.intensity !== 'light');
+  const washing = (e) => e.action === 'shower' || e.action === 'freshen_up';
+  let sweated = actSweats;
+  for (const e of of('hygiene')) {
+    if (washLast && washing(e)) continue;
+    if (e.action === 'sweaty') { if (sweated) continue; sweated = true; }
+    applyHygiene({ values, state, action: e.action, at });
+    applied.push('hygiene');
+  }
+  // Washing that came first: what follows meets the Kin clean, so the snapshot takes the washed Hygiene.
+  if (applied.includes('hygiene') && values.hygiene !== undefined) snapshot.hygiene = values.hygiene;
+  if (of('bathroom').length && values.bladder !== undefined) { values.bladder = 100; applied.push('bathroom'); }
+  for (const e of of('meal')) {
+    applyMeal({ values, state, portion: e.portion, mealProfile: e.mealProfile, food: e.food, withDrink: e.withDrink ?? of('drink').length > 0, health, at });
+    applied.push('meal');
+  }
+  for (const e of of('drink')) {
+    applyDrink({ values, state, profile, amount: e.amount, type: e.type, alcohol: e.alcohol, drink: e.drink, at });
+    applied.push('drink');
+  }
+
+  if (intimacy) {
+    applyIntimacy({ values, state, profile, kind: intimacy.kind, at, snapshot });
+    applied.push('intimacy');
+  } else if (exercise) {
+    applyExercise({ values, state, intensity: exercise.intensity, focus: exercise.focus, at, snapshot });
+    applied.push('exercise');
+  } else {
+    const fun = of('fun')[0];
+    const social = of('social')[0];
+    const mentalBefore = values.mental;
+    let socialMental = 0;
+    if (social) {
+      applySocialActivity({ values, state, mode: social.mode, tone: social.tone, duration: social.duration, intimateComfort: social.intimateComfort, at, snapshot });
+      if (mentalBefore !== undefined) { socialMental = values.mental - mentalBefore; values.mental = mentalBefore; }
+      applied.push('social');
+    }
+    if (fun) {
+      applyFunActivity({ values, state, engagement: fun.engagement, duration: fun.duration, inSocialEvent: Boolean(social), health, at, snapshot });
+      applied.push('fun');
+    }
+    if (mentalBefore !== undefined) values.mental = round(Math.max(values.mental, mentalBefore + socialMental), 6);
+  }
+  if (washLast) {
+    for (const e of of('hygiene').filter(washing)) { applyHygiene({ values, state, action: e.action, at }); applied.push('hygiene'); }
+  }
+  return { applied };
 }
 
 // ------------------------------------------------------------ passing time (simulate)
@@ -694,6 +852,15 @@ export function applyIntimacy({ values, state, profile, kind = 'intimacy', at })
 
 const ACCIDENT_AFTER_MS = 30 * 60000;
 const EXHAUSTION_AFTER_MS = 40 * 60000;
+/** A nap longer than this was real sleep: the time past it pushes the next bedtime back, up to 2 h. */
+export const NAP_CEILING_MIN = 90;
+const MAX_BEDTIME_DELAY_MIN = 120;
+const HANGOVER_MENTAL_MAX = 45;
+
+/** Minutes from the profile's bedtime to `date`, on the person's clock. */
+function minutesSinceBedtime(date, profile, tz) {
+  return (minutesOfDay(date, tz) - clockMinutes(profile.sleepFrom) + 1440) % 1440;
+}
 
 function activeCaffeineCrashRate(state, t, dt) {
   if (!state.caffeineLoan || state.caffeineLoan <= 0 || !state.caffeineCrashAt) return 0;
@@ -747,7 +914,11 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       state.zeroEnergySince = new Date(t).toISOString();
     }
 
-    const schedAsleep = isAsleep(mid, profile, tz);
+    let schedAsleep = isAsleep(mid, profile, tz);
+    // After a nap past its ceiling, the Kin goes to bed later by the time slept past it.
+    if (schedAsleep && !state.asleep && (state.bedtimeDelayMin || 0) > 0 && minutesSinceBedtime(mid, profile, tz) < state.bedtimeDelayMin) {
+      schedAsleep = false;
+    }
     // The first activation's "awake" inside the sleep window holds for 2 hours, not the whole night.
     if (state.awakeOverride && !state.awakeOverrideUntil) state.awakeOverrideUntil = new Date(t + AWAKE_OVERRIDE_MS).toISOString();
     if (state.awakeOverride && (!schedAsleep || t >= Date.parse(state.awakeOverrideUntil))) { state.awakeOverride = false; state.awakeOverrideUntil = null; }
@@ -794,16 +965,24 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       state.sleepSince = new Date(t).toISOString();
       state.sleepStartEnergy = values.energy ?? null;
       state.zeroEnergySince = null;
+      state.bedtimeDelayMin = 0; // used up by this sleep, however it came
     } else if (!asleep && state.asleep) {
       const wakeAt = new Date(t);
       const sinceMs = state.sleepSince ? Date.parse(state.sleepSince) : t;
       const sleptMs = Math.max(0, t - sinceMs);
       const sleptMin = Math.round(sleptMs / 60000);
       events.push(wakeEvent(state, values, wakeAt));
+      // A nap (a scene sleep with a wake time) that ran past the ceiling was real sleep: the night starts later.
+      // It is counted as sleep below like any other (3 h or more resets the awake clock and the caffeine doses), but
+      // last night's hours and quality stay what they were: the notes say "slept N h last night".
+      const nap = state.sleepSource === 'scene' && Boolean(state.sceneWakeAt);
+      if (nap && sleptMin > NAP_CEILING_MIN) {
+        state.bedtimeDelayMin = Math.min(MAX_BEDTIME_DELAY_MIN, sleptMin - NAP_CEILING_MIN);
+      }
 
       if (sleptMin >= 180) {
         state.awakeSince = wakeAt.toISOString();
-        state.lastSleepHours = round(sleptMin / 60, 2);
+        if (!nap) state.lastSleepHours = round(sleptMin / 60, 2);
         state.caffeineLoan = 0;
         state.caffeineCrashAt = null;
         state.caffeineDosesSinceSleep = 0;
@@ -820,12 +999,14 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
           const soberMs = (state.alcoholUnits || 0) >= 0.8 ? (((state.alcoholUnits || 0) - 0.8) / 0.9) * 3600e3 : 0;
           state.hungoverUntil = new Date(t + soberMs + 5 * 3600e3).toISOString();
           if (values.thirst !== undefined) values.thirst = clamp(values.thirst - 15, 0, 100);
+          if (values.mental !== undefined) values.mental = Math.min(values.mental, HANGOVER_MENTAL_MAX);
           state.alcoholPeakUnits = 0;
         } else {
           state.alcoholPeakUnits = round(state.alcoholUnits || 0, 6);
         }
       }
 
+      if (!nap) state.lastSleepQuality = state.sleepQuality ?? state.lastSleepQuality ?? null;
       state.sleepQuality = null;
       state.sleepSince = null;
       state.sleepStartEnergy = null;
@@ -846,6 +1027,15 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       next[id] = clamp(values[id] + rateOf(id, moment).perHour * hours, 0, 100);
     }
     Object.assign(values, next);
+
+    // The live Social gain goes into the social session's ledger, so a session reported for the same time adds only
+    // what the live gain has not already given (applySocialActivity credits target − credited).
+    if (!asleep && values.social !== undefined && interactionPhase(state, mid.getTime()) === 'active') {
+      const sess = state.socialSession;
+      const alive = Boolean(sess && sess.updatedAt && t - Date.parse(sess.updatedAt) <= 45 * 60000);
+      const credited = Math.min(SESSION_POINTS.long, (alive ? sess.credited || 0 : 0) + SOCIAL_LIVE_GAIN * hours);
+      state.socialSession = { credited, updatedAt: new Date(t + dt).toISOString() };
+    }
 
     if (state.caffeineCrashAt && t + dt >= Date.parse(state.caffeineCrashAt) + 1.5 * 3600e3 && crashShare === 0) {
       state.caffeineLoan = 0; state.caffeineCrashAt = null;

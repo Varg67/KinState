@@ -11,6 +11,8 @@ export const prof = (p = {}) => normalizeProfile(p);
 export const eng = (extra = {}) => ({ ...emptyEngine(), ...extra });
 export const D = (iso) => new Date(iso);
 export const H = 3600e3;
+/** Mental's bodily strain factor for a sum of discomforts (the smooth curve toward 1.9). */
+export const mBody = (sum) => 1 + 0.9 * (1 - Math.exp(-sum / 0.9));
 
 /** A Moment for rateOf: awake, quality 1, all other needs comfortable unless given. */
 export const mom = (p = {}, extra = {}) => ({

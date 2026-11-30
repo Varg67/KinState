@@ -21,6 +21,7 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {number} updatesToday how many times the Kin was told about this need today
  * @property {number|null} updatesMax the daily cap for this need
  * @property {number} lastChargedRank highest band rank (0..3) charged in the current downward episode
+ * @property {'ok'|'mild'|'moderate'|'strong'} band the band with hysteresis, what the notes go by
  */
 /** @typedef {{ at: string|null, until: string|null, kind: string, what: string, note: string, event: boolean }} AwayItem */
 /**
@@ -64,12 +65,14 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {boolean} awakeOverride
  * @property {string|null} awakeOverrideUntil the first activation's "awake" inside the sleep window holds only until then
  * @property {string|null} sceneWakeAt a nap from the first activation ends here
+ * @property {number} bedtimeDelayMin a nap past its ceiling pushes the next scheduled bedtime back this long
  * @property {'schedule'|'scene'|'exhaustion'|null} sleepSource
  * @property {number|null} sleepQuality
  * @property {string|null} sleepSince
  * @property {number|null} sleepStartEnergy
  * @property {string|null} awakeSince
  * @property {number|null} lastSleepHours
+ * @property {number|null} lastSleepQuality the quality of the last sleep, kept after waking
  * @property {string|null} zeroEnergySince
  * @property {string|null} lastMealAt
  * @property {string} lastFood
@@ -113,6 +116,9 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, CONDITIONS, STAGES, CYCLE_PHASES, clampVal
  * @property {string|null} lowMentalSince
  * @property {string|null} refractoryUntil
  * @property {string|null} highDesireSince
+ * @property {{ at: string, intensity: 'light'|'moderate'|'intense', focus: 'cardio'|'general'|'strength' }|null} lastExercise
+ * @property {string|null} postWorkoutThirstUntil Thirst drops × 1.25 until then
+ * @property {string|null} postWorkoutHungerUntil Hunger drops × 1.25 until then
  * @property {string|null} day
  * @property {{ text: string, at: string }|null} bodyNote
  * @property {string|null} bladderToldAt
@@ -249,6 +255,8 @@ export const profileOf = (settings, kinId) => (kinId && settings.profiles[kinId]
 /** @returns {Refill} */
 const refill = (r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), where: oneLine(r.where, 40), delta: int(r.delta, -100, 100, 0) });
 
+const NEED_BANDS = ['ok', 'mild', 'moderate', 'strong'];
+
 /** @returns {NeedState} */
 function normalizeNeed(raw) {
   const n = isObj(raw) ? raw : {};
@@ -263,6 +271,7 @@ function normalizeNeed(raw) {
     updatesToday: int(n.updatesToday, 0, 999, 0),
     updatesMax: n.updatesMax == null ? null : int(n.updatesMax, 0, 999, 0),
     lastChargedRank: int(n.lastChargedRank, 0, 3, 0),
+    band: oneOf(n.band, NEED_BANDS, 'ok'),
   };
 }
 
@@ -331,7 +340,7 @@ function normalizeFacts(key, raw) {
 
 const exact = (v) => Math.round(clampValue(v) * 1e6) / 1e6;
 const sessionOrNull = (raw) => (isObj(raw) && Number.isFinite(Number(raw.credited))
-  ? { credited: int(raw.credited, 0, 100, 0), updatedAt: isoOrNull(raw.updatedAt) }
+  ? { credited: nonNeg(raw.credited, 100, 2), updatedAt: isoOrNull(raw.updatedAt) }
   : null);
 
 const SLEEP_SOURCES = ['schedule', 'scene', 'exhaustion'];
@@ -342,6 +351,12 @@ const SOIL_STATES = ['clean', 'sweaty', 'dirty'];
 const SOCIAL_MODES = ['none', 'text', 'call', 'in_person', 'group'];
 const SOCIAL_TONES = ['none', 'warm', 'casual', 'tense'];
 const COGNITIVE_MODES = ['quiet_rest', 'ordinary', 'focused_work', 'intense_strain'];
+const EXERCISE_INTENSITIES = ['light', 'moderate', 'intense'];
+const EXERCISE_FOCUSES = ['cardio', 'general', 'strength'];
+/** The last workout, or null when any part of it is unreadable. */
+const exerciseOrNull = (raw) => (isObj(raw) && isoOrNull(raw.at) && EXERCISE_INTENSITIES.indexOf(raw.intensity) >= 0
+  ? { at: raw.at, intensity: raw.intensity, focus: oneOf(raw.focus, EXERCISE_FOCUSES, 'general') }
+  : null);
 
 /** Normalizes the engine fields shared by Engine and Bootstrap.body. */
 function normalizeEngineBody(raw) {
@@ -353,12 +368,14 @@ function normalizeEngineBody(raw) {
     awakeOverride: o.awakeOverride === true,
     awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
     sceneWakeAt: isoOrNull(o.sceneWakeAt),
+    bedtimeDelayMin: int(o.bedtimeDelayMin, 0, 120, 0),
     sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
     sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
     sleepSince: isoOrNull(o.sleepSince),
     sleepStartEnergy: o.sleepStartEnergy == null || !Number.isFinite(Number(o.sleepStartEnergy)) ? null : exact(o.sleepStartEnergy),
     awakeSince: isoOrNull(o.awakeSince),
     lastSleepHours: o.lastSleepHours != null && Number.isFinite(ls) && ls >= 0 ? nonNeg(ls, 48, 2) : null,
+    lastSleepQuality: o.lastSleepQuality != null && Number.isFinite(Number(o.lastSleepQuality)) ? Math.min(1.15, Math.max(0.6, Number(o.lastSleepQuality))) : null,
     zeroEnergySince: isoOrNull(o.zeroEnergySince),
     lastMealAt: isoOrNull(o.lastMealAt),
     lastFood: oneLine(o.lastFood, 40),
@@ -402,6 +419,9 @@ function normalizeEngineBody(raw) {
     lowMentalSince: isoOrNull(o.lowMentalSince),
     refractoryUntil: isoOrNull(o.refractoryUntil),
     highDesireSince: isoOrNull(o.highDesireSince),
+    lastExercise: exerciseOrNull(o.lastExercise),
+    postWorkoutThirstUntil: isoOrNull(o.postWorkoutThirstUntil),
+    postWorkoutHungerUntil: isoOrNull(o.postWorkoutHungerUntil),
   };
 }
 

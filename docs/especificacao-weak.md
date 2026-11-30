@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 4 · 30 nov 2026** · o código é o KinState 0.3.0 (https://github.com/Varg67/KinState)
+**Versão 5 · 30 nov 2026** · o código é o KinState 0.4.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,20 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.3 O que mudou na versão 5 (KinState 0.4.0, Fase 2)
+
+As correlações entre necessidades, a partir do relatório do Agente 2. O detalhe está em `docs/mudancas-fase2.md`.
+
+| Mudança | Status |
+|---|---|
+| Histerese nas faixas: cai na hora (49/29/14), sobe só com +3 (53/33/18); a faixa mais grave fura o teto diário uma vez | Feito |
+| Eventos compostos numa ordem fixa a partir do estado de antes do turno; "estufado" só com porção heavy (ou normal partindo de 80) | Feito (em uso na Fase 4) |
+| Mental: curva suave do peso do corpo; ganhos de Mental travados bêbado ou saturado de gente; ressaca acorda com Mental ≤ 45; descanso quieto nunca rende mais que o sono | Feito |
+| Social moderado: "Craving warm, genuine company"; nota leve do Social calada durante a conversa; ganho contínuo +20/h na conversa | Feito |
+| Desejo: freio de "Drunk" ×0,6; suor não freia mais, só Higiene < 20 ou sujo | Feito |
+| Cochilo além de 1,5 h vira sono e adia a próxima hora de dormir em até 2 h | Feito |
+| Exercício: Energia −8/−15/−25; moderado e intenso suam (Higiene −20, Sede −15); Sede e Fome ×1,25 por 2 h e 2,5 h; Mental +10 no leve e moderado; banho no mesmo turno vem por último; um suor por turno | Feito (em uso na Fase 4) |
 
 ### 0.2 O que mudou na versão 4 (KinState 0.3.0)
 
