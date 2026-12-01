@@ -2,6 +2,15 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
+## 0.10.0 · 1 dez 2026 (Fase 4b: eventos do corpo lidos da cena)
+- As necessidades voltam a subir: o Template 2 (v2) traz `events` (refeição, bebida, banheiro, higiene, sono e cochilo, treino, diversão, social, intimidade) e `sleep_state`. Novo `src/core/events.js`; o Template 2 passa pra `src/core/sceneQuestion.js` (4,1 mil caracteres; limite 8 mil).
+- Decisões de Calidus: todos os eventos do corpo; o que o Kin narra fora da tela conta no horário dito; a cena vence o sono do motor (conversa às 3h acorda o Kin, com dívida de sono); evento vago usa um padrão médio.
+- Horário dito: um ponto de controle a cada leitura e um recálculo desde ali com cada evento no horário certo (a saúde segue o que aconteceu de fato; a virada do dia não roda de novo).
+- Sem contar duas vezes: conversa sem mudança não aceita eventos; a pergunta leva os 10 últimos eventos registrados; carimbos por evento, primeiro pelo horário (mesmo tipo perto no tempo é o mesmo, qualquer que seja o nome), depois pelo nome; limites por leitura e por dia contra um Kin que inventa.
+- As notas saem depois de aplicar os eventos: um Kin que acabou de comer nunca ouve "starving".
+- Revisão independente em três passadas: o mesmo prato com outro nome contava de novo; um nome vazio bloqueava refeições reais e duas refeições diferentes viravam uma; dormir até mais tarde não contava; o recálculo usava a saúde de agora; jantar antes da meia-noite fora de qualquer dia; sessões sociais sem fim; cochilos encadeados; notas demais no ciclo acordar/desmaiar; nota do corpo velha depois de um Update status; um "dormi 14 h" apagando o dia.
+- 485 testes.
+
 ## 0.9.0 · 1 dez 2026 (Fase 4a: a base da leitura de cena)
 - Template 2, primeira versão: substitui a pergunta de humor e traz, na mesma chamada, o humor, o contato da 3d e a última fala da conversa. Da fala só fica uma impressão digital (hash das últimas 5 palavras); nenhuma palavra do chat é salva. Lugar reservado pros eventos da 4b.
 - O motor continua a cada 15 min sem gastar créditos; a leitura da cena tem cadência própria (`src/core/scene.js`): 15 min com conversa ativa, 30 → 60 → 90 min com o chat parado, uma checagem leve a cada 2 h com o Kin dormindo, sempre no Update status. Medido numa semana: ~22 leituras/dia com 1 h de conversa (antes 96), 14 com a pessoa ausente.

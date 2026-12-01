@@ -81,6 +81,14 @@ export function turnHashOf(v) {
   return fnv1a(`${by}:${words}`).toString(16).padStart(8, '0');
 }
 
+/** Who wrote the newest message per Template 2's `last_msg` ('person' | 'kin'), or null when unusable. */
+export function turnByOf(v) {
+  const m = v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, 'last_msg') ? v.last_msg : null;
+  if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.by !== 'string') return null;
+  const said = m.by.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(WHO, said) ? WHO[said] : null;
+}
+
 /** The quarter-hour slot a start belongs to (a start up to EARLY_MIN early is the next slot's). */
 const slotOf = (now) => Math.floor((now.getTime() + EARLY_MIN * MIN) / (15 * MIN)) * 15 * MIN;
 const ms = (iso) => (typeof iso === 'string' ? Date.parse(iso) : NaN);
@@ -123,8 +131,8 @@ function onDay(s, now, tz) {
  * last read; a live
  * chat seen at a check (mode 'active') is read every 15 min as when awake, until it goes idle (afterRead). The first
  * start after waking reads. Otherwise a manual read always reads; a scheduled one when the planned read is due.
- * Phase 4b hook: a conversation at night may wake the Kin (the engine's own decision, from the scene's events); this
- * cadence only follows engine.asleep, so nothing here changes then.
+ * Phase 4b: a live conversation at night wakes the Kin (events.js, applySceneRead: the scene's sleep_state wins over
+ * the engine's sleep); this cadence only follows engine.asleep, so the first start after that wake reads as waking.
  * @param {Scene} s @param {{ now: Date, tz: string, asleep: boolean, paused: boolean, manual: boolean }} at
  * @returns {{ read: boolean, scene: Scene }}
  */

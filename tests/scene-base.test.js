@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runProgram } from '../run/program.js';
 import { fakeKindroid } from './support/fake-kindroid.js';
-import { SCENE_QUESTION, buildSceneQuestion, KIN_ASK_LIMIT, promptKind } from '../src/core/prompts.js';
+import { KIN_ASK_LIMIT, promptKind } from '../src/core/prompts.js';
+import { SCENE_QUESTION, buildSceneQuestion } from '../src/core/sceneQuestion.js';
 import { readScene, readContact, contactAt } from '../src/core/mood.js';
 import { turnHashOf, tailWords, emptyScene, saneScene, planRead, afterRead, LADDER_MIN, SLEEP_CHECK_MIN, LIVE_RUN_MAX, CORRECTIONS_UNTIL } from '../src/core/scene.js';
 import { normalizeEntry, normalizeProfile, normalizeRelationships } from '../src/core/state.js';
@@ -41,7 +42,7 @@ async function tracked({ reply = () => answer(), now = '2026-11-29T12:10:00Z', s
 
 test('Template 2: well under kin ask\'s 8,000 characters with the longest name, the mood question kind, no echoable example', () => {
   const long = buildSceneQuestion('A'.repeat(500));
-  assert.ok(long.length < 2500, `${long.length} characters`);
+  assert.ok(long.length < 5000, `${long.length} characters`);
   assert.ok(long.length < KIN_ASK_LIMIT);
   assert.ok(SCENE_QUESTION.includes('"last_msg"') && SCENE_QUESTION.includes('"last_from_person"'));
   assert.equal(promptKind(long), 'mood');

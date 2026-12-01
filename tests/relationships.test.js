@@ -7,7 +7,7 @@ import {
   durationOn, seedValues, relationshipEntry, vulnerableNow, loveMult, bandOf,
 } from '../src/core/relationships.js';
 import { readMood, readContact, contactAt } from '../src/core/mood.js';
-import { SCENE_QUESTION } from '../src/core/prompts.js';
+import { SCENE_QUESTION } from '../src/core/sceneQuestion.js';
 import { rateOf, mentalBodyFactor, bedtimeQuality, simulate, nextChanges, takePainkiller } from '../src/core/engine.js';
 import { normalizeProfile, normalizeEntry, normalizeRelationships } from '../src/core/state.js';
 import { relationshipsNote, relationshipsText, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS, healthNote, physicalNote, cycleNote, bodyNote } from '../src/core/notes.js';

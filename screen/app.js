@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.10.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -319,34 +319,6 @@ function buildBootstrapQuestion({ name = 'the character', keys = BOOTSTRAP_KEYS,
 const BOOTSTRAP_QUESTION = buildBootstrapQuestion();
 
 
-const SCENE_HEAD = `[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
-English only: every key and value in English, whatever language the chat is in (except "tail", copied as written).
-Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat, and where the chat stands.
-Your mood can be about anything in your life: yourself, your body, someone else, something that happened, or nothing in particular. It does not have to be about the person. Be honest: a quiet or negative mood is a correct answer; never make it more cheerful than it is.
-Format: minified JSON only, on one line; no code fence or comment.`;
-
-const SCENE_KEYS = [
-  '"mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.',
-  '"intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.',
-  '"about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.',
-  '"cause": what it is about, in your own words, at most 10 words.',
-  '"last_from_person": hours since the person\'s last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.',
-  '"last_msg": the newest message in the chat, whoever wrote it: {"by": "person" or "kin" (you), "tail": its last 6 words, copied exactly as written}.',
-];
-
-const SCENE_EVENT_KEYS = [];
-
-const SCENE_TAIL = `The example shows the format only; never copy its values.
-Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
-[END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
-
-const SCENE_QUESTION = [SCENE_HEAD, ...SCENE_KEYS, ...SCENE_EVENT_KEYS, SCENE_TAIL].join('\n');
-
-function buildSceneQuestion(name) {
-  const who = cleanWho(name);
-  return SCENE_QUESTION.replace(/\{\{name\}\}/g, () => who);
-}
-
 
 const JSON_CORRECTION = '[DIRECTIVE — OUT OF CHARACTER] Your previous reply to this directive could not be used: it was roleplay, narration or not the JSON asked for. Do not continue the roleplay. Answer the directive below with the JSON line only.';
 
@@ -359,7 +331,7 @@ function promptKind(prompt) {
   if (prompt.includes('so the tracker can initialize')) return 'bootstrap';
   return 'mood';
 }
-return { KIN_ASK_LIMIT, BOOTSTRAP_KEYS, askedKeys, buildBootstrapQuestion, BOOTSTRAP_QUESTION, SCENE_QUESTION, buildSceneQuestion, buildCorrection, promptKind };
+return { KIN_ASK_LIMIT, BOOTSTRAP_KEYS, askedKeys, cleanWho, buildBootstrapQuestion, BOOTSTRAP_QUESTION, buildCorrection, promptKind };
 });
 
 __def("src/core/state.js", function () {
@@ -621,6 +593,10 @@ function normalizeEngineBody(raw) {
     awakeOverride: o.awakeOverride === true,
     awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
     sceneWakeAt: isoOrNull(o.sceneWakeAt),
+    sceneMainUntil: isoOrNull(o.sceneMainUntil),
+    lastNapEndAt: isoOrNull(o.lastNapEndAt),
+    lastNapSince: isoOrNull(o.lastNapSince),
+    exhaustionWokeAt: isoOrNull(o.exhaustionWokeAt),
     bedtimeDelayMin: int(o.bedtimeDelayMin, 0, 120, 0),
     sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
     sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
@@ -897,6 +873,36 @@ function normalizeScene(raw) {
   };
 }
 
+const EVENT_KINDS = ['meal', 'drink', 'bathroom', 'hygiene', 'sleep', 'nap', 'exercise', 'fun', 'social', 'intimacy'];
+const STAMPS_MAX = 64;
+const HEALTH_MARKS_MAX = 16;
+let bodyDefaults = null;
+function compactBody(body) {
+  if (!bodyDefaults) bodyDefaults = normalizeEngineBody({});
+  const out = {};
+  for (const k of Object.keys(body)) if (JSON.stringify(body[k]) !== JSON.stringify(bodyDefaults[k])) out[k] = body[k];
+  return out;
+}
+
+function normalizeSceneLog(raw) {
+  if (!isObj(raw)) return null;
+  const cp = raw.checkpoint;
+  let checkpoint = null;
+  if (isObj(cp) && isoOrNull(cp.at) && isObj(cp.values)) {
+    const values = {};
+    for (const id of NEED_IDS) if (cp.values[id] !== null && cp.values[id] !== '' && Number.isFinite(Number(cp.values[id]))) values[id] = exact(cp.values[id]);
+    checkpoint = { at: cp.at, values, body: compactBody(normalizeEngineBody(cp.body)), health: normalizeHealth(cp.health) };
+  }
+  const marks = list(raw.marks).filter((m) => isObj(m) && isoOrNull(m.at)).map((m) => ({ at: m.at, health: normalizeHealth(m.health) })).slice(-HEALTH_MARKS_MAX);
+  const stamps = list(raw.stamps).filter((x) => isObj(x) && EVENT_KINDS.indexOf(x.k) >= 0 && isoOrNull(x.t))
+    .map((x) => ({
+      k: x.k, l: String(typeof x.l === 'string' ? x.l : '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40), t: x.t,
+      ...(isoOrNull(x.s) ? { s: x.s } : {}), ...(x.n > 1 ? { n: int(x.n, 1, 999, 1) } : {}),
+    }))
+    .slice(-STAMPS_MAX);
+  return { checkpoint, stamps, marks };
+}
+
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
   const values = {};
@@ -928,6 +934,7 @@ function normalizeEngine(raw) {
     painkillerUntil: isoOrNull(raw.painkillerUntil),
     scene: normalizeScene(raw.scene),
     lastTurnHash: typeof raw.lastTurnHash === 'string' && /^[0-9a-f]{8}$/.test(raw.lastTurnHash) ? raw.lastTurnHash : null,
+    sceneLog: normalizeSceneLog(raw.sceneLog),
   };
 }
 
@@ -965,7 +972,7 @@ function normalizeStatus(raw) {
   if (isObj(o.kins)) for (const [id, e] of Object.entries(o.kins)) if (id) kins[id] = normalizeEntry(e);
   return { v: 1, runVersion: typeof o.runVersion === 'string' ? o.runVersion : null, kins };
 }
-return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeCycleState, normalizePhysical, normalizeRelationships, normalizeEntry, normalizeStatus };
+return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeEngineBody, normalizeCycleState, normalizePhysical, normalizeRelationships, EVENT_KINDS, STAMPS_MAX, HEALTH_MARKS_MAX, normalizeEntry, normalizeStatus };
 });
 
 __def("src/screen/announcer.js", function () {
@@ -2133,4 +2140,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.9.0
+// end of KinState screen 0.10.0

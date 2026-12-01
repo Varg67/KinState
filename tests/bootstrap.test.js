@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BOOTSTRAP_KEYS, BOOTSTRAP_QUESTION, buildBootstrapQuestion, buildCorrection, promptKind, buildSceneQuestion } from '../src/core/prompts.js';
+import { BOOTSTRAP_KEYS, BOOTSTRAP_QUESTION, buildBootstrapQuestion, buildCorrection, promptKind } from '../src/core/prompts.js';
+import { buildSceneQuestion } from '../src/core/sceneQuestion.js';
 import { readBootstrap, readAnswer, parseHours, startingValues } from '../src/core/bootstrap.js';
 import { parseJsonObject } from '../src/core/json.js';
 import { bootstrapRecord } from '../src/core/tracker.js';

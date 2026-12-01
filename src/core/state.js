@@ -72,6 +72,10 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {boolean} awakeOverride
  * @property {string|null} awakeOverrideUntil the first activation's "awake" inside the sleep window holds only until then
  * @property {string|null} sceneWakeAt a nap from the first activation ends here
+ * @property {string|null} sceneMainUntil a main sleep the scene stated ends here (Phase 4b), not before
+ * @property {string|null} lastNapEndAt when the last nap ended, and lastNapSince when it began (a nap right after continues it)
+ * @property {string|null} lastNapSince
+ * @property {string|null} exhaustionWokeAt when the scene last woke a collapse from exhaustion (at most once an hour)
  * @property {number} bedtimeDelayMin a nap past its ceiling pushes the next scheduled bedtime back this long
  * @property {'schedule'|'scene'|'exhaustion'|null} sleepSource
  * @property {number|null} sleepQuality
@@ -149,6 +153,10 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {string|null} painkillerUntil a painkiller taken in a scene eases headache, flu and cramps until then
  * @property {import('./scene.js').Scene|null} scene the scene read's cadence (when the Kin was last read, the next read)
  * @property {string|null} lastTurnHash the newest chat message's fingerprint at the last read (8 hex; never its words)
+ * @property {{ checkpoint: { at: string, values: Object<string, number>, body: object, health: object|null }|null, stamps: Array<{ k: string, l: string, t: string, s?: string, n?: number }>,
+ *   marks: Array<{ at: string, health: object|null }> }|null} sceneLog
+ *   Phase 4b: the body at the last read (replayed from when a read brings events), the events' idempotency stamps (a
+ *   session's start `s` and count `n`), and the health's changes since that read
  */
 /**
  * @typedef {{ summary: string, severity: number, repaired: boolean, lastRepairAt: string|null }} Hurt
@@ -471,8 +479,8 @@ const exerciseOrNull = (raw) => (isObj(raw) && isoOrNull(raw.at) && EXERCISE_INT
   ? { at: raw.at, intensity: raw.intensity, focus: oneOf(raw.focus, EXERCISE_FOCUSES, 'general') }
   : null);
 
-/** Normalizes the engine fields shared by Engine and Bootstrap.body. */
-function normalizeEngineBody(raw) {
+/** Normalizes the engine fields shared by Engine and Bootstrap.body (and a scene checkpoint's body, Phase 4b). */
+export function normalizeEngineBody(raw) {
   const o = isObj(raw) ? raw : {};
   const q = Number(o.sleepQuality);
   const ls = Number(o.lastSleepHours);
@@ -481,6 +489,10 @@ function normalizeEngineBody(raw) {
     awakeOverride: o.awakeOverride === true,
     awakeOverrideUntil: isoOrNull(o.awakeOverrideUntil),
     sceneWakeAt: isoOrNull(o.sceneWakeAt),
+    sceneMainUntil: isoOrNull(o.sceneMainUntil),
+    lastNapEndAt: isoOrNull(o.lastNapEndAt),
+    lastNapSince: isoOrNull(o.lastNapSince),
+    exhaustionWokeAt: isoOrNull(o.exhaustionWokeAt),
     bedtimeDelayMin: int(o.bedtimeDelayMin, 0, 120, 0),
     sleepSource: o.sleepSource == null ? null : oneOf(o.sleepSource, SLEEP_SOURCES, null),
     sleepQuality: o.sleepQuality != null && Number.isFinite(q) ? Math.min(1.15, Math.max(0.6, q)) : null,
@@ -773,6 +785,46 @@ function normalizeScene(raw) {
   };
 }
 
+/** The kinds of event a scene read can record (events.js); `nap` is a sleep with a wake time. */
+export const EVENT_KINDS = ['meal', 'drink', 'bathroom', 'hygiene', 'sleep', 'nap', 'exercise', 'fun', 'social', 'intimacy'];
+/** At most this many idempotency stamps are kept (the newest). */
+export const STAMPS_MAX = 64;
+/** At most this many health changes are kept between two reads. */
+export const HEALTH_MARKS_MAX = 16;
+let bodyDefaults = null;
+/** A checkpoint's body as saved: only the fields that differ from a fresh engine's (status.json stays small). */
+function compactBody(body) {
+  if (!bodyDefaults) bodyDefaults = normalizeEngineBody({});
+  const out = {};
+  for (const k of Object.keys(body)) if (JSON.stringify(body[k]) !== JSON.stringify(bodyDefaults[k])) out[k] = body[k];
+  return out;
+}
+
+/**
+ * Phase 4b, the events read from the scene (events.js): the checkpoint of the body at the last read (its time, the
+ * exact values and the body's fields, compact) that a read with events replays from, and the idempotency stamps of
+ * the events applied (kind, short label, stated time), kept for the visible chat window. Null when absent.
+ */
+function normalizeSceneLog(raw) {
+  if (!isObj(raw)) return null;
+  const cp = raw.checkpoint;
+  let checkpoint = null;
+  if (isObj(cp) && isoOrNull(cp.at) && isObj(cp.values)) {
+    /** @type {Object<string, number>} */
+    const values = {};
+    for (const id of NEED_IDS) if (cp.values[id] !== null && cp.values[id] !== '' && Number.isFinite(Number(cp.values[id]))) values[id] = exact(cp.values[id]);
+    checkpoint = { at: cp.at, values, body: compactBody(normalizeEngineBody(cp.body)), health: normalizeHealth(cp.health) };
+  }
+  const marks = list(raw.marks).filter((m) => isObj(m) && isoOrNull(m.at)).map((m) => ({ at: m.at, health: normalizeHealth(m.health) })).slice(-HEALTH_MARKS_MAX);
+  const stamps = list(raw.stamps).filter((x) => isObj(x) && EVENT_KINDS.indexOf(x.k) >= 0 && isoOrNull(x.t))
+    .map((x) => ({
+      k: x.k, l: String(typeof x.l === 'string' ? x.l : '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40), t: x.t,
+      ...(isoOrNull(x.s) ? { s: x.s } : {}), ...(x.n > 1 ? { n: int(x.n, 1, 999, 1) } : {}),
+    }))
+    .slice(-STAMPS_MAX);
+  return { checkpoint, stamps, marks };
+}
+
 /** @returns {Engine|null} */
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
@@ -807,6 +859,7 @@ function normalizeEngine(raw) {
     painkillerUntil: isoOrNull(raw.painkillerUntil),
     scene: normalizeScene(raw.scene),
     lastTurnHash: typeof raw.lastTurnHash === 'string' && /^[0-9a-f]{8}$/.test(raw.lastTurnHash) ? raw.lastTurnHash : null,
+    sceneLog: normalizeSceneLog(raw.sceneLog),
   };
 }
 
