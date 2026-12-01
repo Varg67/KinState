@@ -20,6 +20,7 @@ export class Channel {
     this.reads = {}; // path -> the read in progress
     this.writes = {}; // path -> the last write (writes of one path go in order)
     this.actions = Promise.resolve();
+    this.lateActions = new Set();
     this.kinsListeners = [];
     this.heard = false; // anything at all came from the page around the frame
     subscribe((data) => this.onMessage(data));
@@ -33,6 +34,7 @@ export class Channel {
       this.kinsListeners.slice().forEach((fn) => fn(kins));
       return;
     }
+    if (data.kin === 'action' && this.lateActions.delete(data.name)) return;
     const key = `${data.kin}:${data.kin === 'action' ? data.name : data.path}`;
     const queue = this.waiting[key];
     const entry = queue && queue.shift();
@@ -42,9 +44,9 @@ export class Channel {
   /**
    * Posts `message` and waits for the reply with this key; `resend` (ms, optional) posts it again until answered.
    * @param {string} key
-   * @param {{ timeout: number, resend?: number, message: object }} options
+   * @param {{ timeout: number, resend?: number, message: object, onTimeout?: () => void }} options
    */
-  wait(key, { timeout, resend = 0, message }) {
+  wait(key, { timeout, resend = 0, message, onTimeout }) {
     return new Promise((resolve, reject) => {
       const entry = { resolve, reject };
       const queue = this.waiting[key] || (this.waiting[key] = []);
@@ -53,6 +55,7 @@ export class Channel {
         clearInterval(entry.resend);
         const i = queue.indexOf(entry);
         if (i >= 0) queue.splice(i, 1);
+        if (onTimeout) onTimeout();
         reject(new Error('Kindroid did not answer.'));
       }, timeout);
       this.post(message);
@@ -94,12 +97,25 @@ export class Channel {
       // `=== false`, not `!r.ok`: in the page's replies a missing ok means it worked.
       .then((r) => { if (r.ok === false) throw new Error(`Kindroid did not save ${path}.`); return true; });
     this.writes[path] = next;
+    const clear = () => { if (this.writes[path] === next) delete this.writes[path]; };
+    next.then(clear, clear);
     return next;
   }
 
   /** Runs the program's action; resolves { ok, summary }. One at a time: a reply names only the action. */
   action(name, input) {
-    const run = this.actions.catch(() => {}).then(() => this.writes[SETTINGS_FILE]).then(() => this.wait(`action:${name}`, { timeout: this.t.action, message: { kin: 'action', name, input } }));
+    const run = this.actions.catch(() => {}).then(async () => {
+      await this.writes[SETTINGS_FILE];
+      // The host returns only a name. Do not send another request that could consume the late reply.
+      if (this.lateActions.has(name)) {
+        return { ok: false, summary: 'The previous update is still waiting for a reply. Wait a moment or reopen the app.' };
+      }
+      return this.wait(`action:${name}`, {
+        timeout: this.t.action,
+        message: { kin: 'action', name, input },
+        onTimeout: () => this.lateActions.add(name),
+      });
+    });
     this.actions = run;
     return run.then((r) => ({ ok: r.ok !== false, summary: typeof r.summary === 'string' ? r.summary : '' }));
   }

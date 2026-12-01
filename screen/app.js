@@ -613,7 +613,7 @@ function normalizeEngineBody(raw) {
     stuffedUntil: isoOrNull(o.stuffedUntil),
     starvingSince: isoOrNull(o.starvingSince),
     dailyIntake: nonNeg(o.dailyIntake, 100, 2),
-    dayTrackedMin: int(o.dayTrackedMin, 0, 10000, 0),
+    dayTrackedMin: int(Number(o.dayTrackedMin) * 60000, 0, 10000 * 60000, 0) / 60000,
     lastBalanceStep: o.lastBalanceStep == null ? null : oneOf(o.lastBalanceStep, BALANCE_STEPS, null),
     lastDrinkAt: isoOrNull(o.lastDrinkAt),
     lastDrink: oneLine(o.lastDrink, 40),
@@ -947,6 +947,7 @@ class Channel {
     this.reads = {}; // path -> the read in progress
     this.writes = {}; // path -> the last write (writes of one path go in order)
     this.actions = Promise.resolve();
+    this.lateActions = new Set();
     this.kinsListeners = [];
     this.heard = false; // anything at all came from the page around the frame
     subscribe((data) => this.onMessage(data));
@@ -960,13 +961,14 @@ class Channel {
       this.kinsListeners.slice().forEach((fn) => fn(kins));
       return;
     }
+    if (data.kin === 'action' && this.lateActions.delete(data.name)) return;
     const key = `${data.kin}:${data.kin === 'action' ? data.name : data.path}`;
     const queue = this.waiting[key];
     const entry = queue && queue.shift();
     if (entry) { clearTimeout(entry.timer); clearInterval(entry.resend); entry.resolve(data); }
   }
 
-  wait(key, { timeout, resend = 0, message }) {
+  wait(key, { timeout, resend = 0, message, onTimeout }) {
     return new Promise((resolve, reject) => {
       const entry = { resolve, reject };
       const queue = this.waiting[key] || (this.waiting[key] = []);
@@ -975,6 +977,7 @@ class Channel {
         clearInterval(entry.resend);
         const i = queue.indexOf(entry);
         if (i >= 0) queue.splice(i, 1);
+        if (onTimeout) onTimeout();
         reject(new Error('Kindroid did not answer.'));
       }, timeout);
       this.post(message);
@@ -1011,11 +1014,23 @@ class Channel {
     const next = prev.catch(() => {}).then(() => this.wait(`files.write:${path}`, { timeout: this.t.write, message: { kin: 'files.write', path, body } }))
       .then((r) => { if (r.ok === false) throw new Error(`Kindroid did not save ${path}.`); return true; });
     this.writes[path] = next;
+    const clear = () => { if (this.writes[path] === next) delete this.writes[path]; };
+    next.then(clear, clear);
     return next;
   }
 
   action(name, input) {
-    const run = this.actions.catch(() => {}).then(() => this.writes[SETTINGS_FILE]).then(() => this.wait(`action:${name}`, { timeout: this.t.action, message: { kin: 'action', name, input } }));
+    const run = this.actions.catch(() => {}).then(async () => {
+      await this.writes[SETTINGS_FILE];
+      if (this.lateActions.has(name)) {
+        return { ok: false, summary: 'The previous update is still waiting for a reply. Wait a moment or reopen the app.' };
+      }
+      return this.wait(`action:${name}`, {
+        timeout: this.t.action,
+        message: { kin: 'action', name, input },
+        onTimeout: () => this.lateActions.add(name),
+      });
+    });
     this.actions = run;
     return run.then((r) => ({ ok: r.ok !== false, summary: typeof r.summary === 'string' ? r.summary : '' }));
   }
@@ -1245,15 +1260,19 @@ function settingsFixes(S, tz) {
 
 function createStore({ channel, kins, clock, onChange, announcer }) {
   const S = initialState(kins);
+  let savedSettings = S.settings;
 
   async function saveSettings(patch) {
-    S.settings = normalizeSettings({ ...S.settings, ...patch });
+    const change = normalizeSettings({ ...S.settings, ...patch });
+    S.settings = change;
     onChange(); // at once; the save goes on
     try {
-      await channel.write(SETTINGS_FILE, JSON.stringify(S.settings));
+      await channel.write(SETTINGS_FILE, JSON.stringify(change));
+      savedSettings = change;
       if (S.error && S.error.save) { S.error = null; onChange(); }
       return true;
     } catch {
+      if (S.settings === change) S.settings = savedSettings;
       S.error = { save: true, text: 'Your change could not be saved in Kindroid. Try again in a moment.' };
       announcer.alertOnce(S.error.text);
       onChange();
@@ -1262,7 +1281,7 @@ function createStore({ channel, kins, clock, onChange, announcer }) {
   }
 
   async function loadSettings() {
-    try { S.settings = normalizeSettings(await channel.read(SETTINGS_FILE)); } catch { /* defaults; saving will retry */ }
+    try { S.settings = savedSettings = normalizeSettings(await channel.read(SETTINGS_FILE)); } catch { /* defaults; saving will retry */ }
   }
 
   function syncSettings() {

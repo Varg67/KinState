@@ -30,7 +30,7 @@ const TELL_TIMEOUT_MS = 15000;
  * @typedef {{ ok: boolean, message: string }} Result
  * @typedef {{ ok: true, text: string } | { ok: false, kind: string, error: string }} Asked
  * @typedef {{ kin: KinApi, clock: () => Date, log: (line: string) => void, settings: import('../src/core/state.js').Settings,
- *   tz: string, retryAfterMs: number, deadline: number, priority: boolean, revs: Object<string, number> }} Ctx
+ *   tz: string, retryAfterMs: number, deadline: number, statusExists: boolean, manual: boolean }} Ctx
  */
 /** @import { Entry } from '../src/core/state.js' */
 
@@ -42,6 +42,7 @@ const failed = (message) => ({ ok: false, message: oneLine(message, 300) });
 
 /** A save that could not happen: its message is in fixed words (serviceProblem), safe for kin end. */
 class SaveError extends Error {}
+class InvalidStatusError extends Error {}
 
 /**
  * One run. `event` is the JSON Kindroid sends on stdin.
@@ -52,13 +53,13 @@ export async function runProgram({ event, kin, clock = () => new Date(), log = (
   const trigger = event && event.trigger;
   const known = trigger === 'schedule' || (trigger === 'action' && event.action === ACTION);
   if (!known) return failed(trigger === 'action' ? 'Unsupported KinState action.' : 'Unsupported KinState trigger.');
-  const [settings, status] = await Promise.all([readFile(kin, SETTINGS_FILE, normalizeSettings), readFile(kin, STATUS_FILE, normalizeStatus)]);
+  const [settings, status] = await Promise.all([readFile(kin, SETTINGS_FILE, normalizeSettings), readFile(kin, STATUS_FILE, parseStatus)]);
   if (!settings.ok) return failed(`Could not read the app's files, so nothing was changed: ${settings.error}.`);
   if (!status.ok) return failed(`Could not read the app's files, so nothing was changed: ${status.error}.`);
   /** @type {Ctx} */
-  const ctx = { kin, clock, log, settings: settings.value, tz: zoneOrUtc(settings.value.tz), retryAfterMs, deadline: Date.now() + budgetMs, priority: trigger === 'action', revs: {} };
+  const ctx = { kin, clock, log, settings: settings.value, tz: zoneOrUtc(settings.value.tz), retryAfterMs, deadline: Date.now() + budgetMs, statusExists: status.value.exists, manual: trigger === 'action' };
   try {
-    return trigger === 'action' ? await onAction(ctx, status.value, event) : await scheduled(ctx, status.value);
+    return trigger === 'action' ? await onAction(ctx, status.value.data, event) : await scheduled(ctx, status.value.data);
   } catch (e) {
     if (e instanceof SaveError) return failed(e.message);
     throw e;
@@ -69,8 +70,21 @@ async function readFile(kin, path, normalize) {
   try {
     return { ok: true, value: normalize(await kin.get(path)) };
   } catch (e) {
-    return { ok: false, error: serviceProblem(e) };
+    return { ok: false, error: fileProblem(e) };
   }
+}
+
+function fileProblem(error) {
+  return error instanceof InvalidStatusError ? 'status.json is invalid or unexpectedly missing' : serviceProblem(error);
+}
+
+/** Accept a missing file on first use and validate the envelope before normalizing individual records. */
+function parseStatus(raw) {
+  if (raw === null) return { exists: false, data: normalizeStatus(null) };
+  let data;
+  try { data = JSON.parse(raw); } catch { throw new InvalidStatusError(); }
+  if (!data || !data.kins || typeof data.kins !== 'object' || Array.isArray(data.kins)) throw new InvalidStatusError();
+  return { exists: true, data: normalizeStatus(data) };
 }
 
 // ---------------------------------------------------------------- triggers
@@ -134,8 +148,12 @@ async function tellAndRead(ctx, who, moved, base, now) {
   const saved = await save(ctx, who.id, moved, base);
   if (!saved) return ok('Another update of this Kin was saved meanwhile.');
   const told = await tellNotes(ctx, who, saved, now);
-  const read = await readMoodOf(ctx, who, told);
-  const last = await save(ctx, who.id, read.entry, saved);
+  // Keep acknowledged notes before the potentially slow mood request and its final write.
+  const checkpoint = told === saved ? saved : await save(ctx, who.id, told, saved);
+  if (!checkpoint) return ok('Another update of this Kin was saved meanwhile.');
+  const read = await readMoodOf(ctx, who, checkpoint);
+  if (read.entry === checkpoint) return read.result;
+  const last = await save(ctx, who.id, read.entry, checkpoint, { moodOnly: ctx.manual });
   if (!last) return ok('Another update of this Kin was saved meanwhile.');
   return read.result;
 }
@@ -323,16 +341,32 @@ async function askAndRead(ctx, who, prompt, read) {
 
 // ---------------------------------------------------------------- saving
 
-async function save(ctx, id, entry, base) {
+async function save(ctx, id, entry, base, { moodOnly = false } = {}) {
   let fresh;
-  try { fresh = normalizeStatus(await ctx.kin.get(STATUS_FILE)); } catch (e) { throw new SaveError(`status.json could not be read before saving, so nothing was saved: ${serviceProblem(e)}.`); }
+  try {
+    const status = parseStatus(await ctx.kin.get(STATUS_FILE));
+    if (ctx.statusExists && !status.exists) throw new InvalidStatusError();
+    fresh = status.data;
+  } catch (e) {
+    throw new SaveError(`status.json could not be read before saving, so nothing was saved: ${fileProblem(e)}.`);
+  }
   const current = fresh.kins[id];
-  const startRev = ctx.revs[id] ?? base.rev;
-  if (current && current.rev !== startRev && !ctx.priority) { ctx.log('another run saved this Kin meanwhile: this run gives way'); return null; }
-  const next = normalizeEntry({ ...entry, rev: (current ? current.rev : 0) + 1 });
+  const rev = current ? current.rev : 0;
+  if (rev !== base.rev) {
+    const sameCursor = current && current.phase === 'tracking' && current.engine && base.engine
+      && current.engine.at === base.engine.at;
+    const newerMood = current && current.lastReadAt && (!entry.lastReadAt || Date.parse(current.lastReadAt) > Date.parse(entry.lastReadAt));
+    if (!moodOnly || !sameCursor || newerMood) {
+      ctx.log('another run saved this Kin meanwhile: this run gives way');
+      return null;
+    }
+    // Manual reads may complete at the same checkpoint, but cannot replace another run's body or notes.
+    entry = { ...current, mood: entry.mood, lastReadAt: entry.lastReadAt, error: entry.error };
+  }
+  const next = normalizeEntry({ ...entry, rev: rev + 1 });
   fresh.kins[id] = next;
   fresh.runVersion = APP_VERSION;
   try { await ctx.kin.put(STATUS_FILE, JSON.stringify(fresh)); } catch (e) { throw new SaveError(`status.json could not be saved: ${serviceProblem(e)}.`); }
-  ctx.revs[id] = next.rev;
+  ctx.statusExists = true;
   return next;
 }

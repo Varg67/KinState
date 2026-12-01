@@ -455,7 +455,7 @@ function normalizeEngineBody(raw) {
     stuffedUntil: isoOrNull(o.stuffedUntil),
     starvingSince: isoOrNull(o.starvingSince),
     dailyIntake: nonNeg(o.dailyIntake, 100, 2),
-    dayTrackedMin: int(o.dayTrackedMin, 0, 10000, 0),
+    dayTrackedMin: int(Number(o.dayTrackedMin) * 60000, 0, 10000 * 60000, 0) / 60000,
     lastBalanceStep: o.lastBalanceStep == null ? null : oneOf(o.lastBalanceStep, BALANCE_STEPS, null),
     lastDrinkAt: isoOrNull(o.lastDrinkAt),
     lastDrink: oneLine(o.lastDrink, 40),

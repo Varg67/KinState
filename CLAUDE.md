@@ -45,8 +45,9 @@ npm start       # the dev harness: http://localhost:5173
   storage, no innerHTML except the built-in icons).
 - **What leaves the run** (`kin end`, logs, `status.json` errors) is in fixed words: never the Kin's words, its mood or
   its body, and never Kindroid's own error text (`src/core/errors.js`).
-- One writer per file: the screen writes `settings.json`, the run writes `status.json`. Both are normalized on every
-  read (`src/core/state.js`), so a damaged file falls back to defaults instead of breaking anything.
+- One writer per file: the screen writes `settings.json`, the run writes `status.json`. Stored fields are normalized
+  on read (`src/core/state.js`). The run checks the status envelope before normalization and refuses to save over
+  an unreadable file or a file that disappeared mid-run.
 - **The rule of what the app tells the Kin** (spec, section 1): only what depends on time passed or on things that
   happened off screen, and is a fact about the body or the world. The Kin's mood is read and shown to the person,
   never told back to the Kin.

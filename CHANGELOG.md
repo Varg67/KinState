@@ -11,7 +11,16 @@ O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/
 - Gravidez contada e pós-parto congelam o corpo e o condicionamento.
 - Nota `[physical]` (TTL 4 h, plano B): dor, rigidez e mudanças de semanas ("clothes fit a bit looser").
 - Revisão independente (duas rodadas): a gravidez levava o Kin a atleta pra sempre; a rotina seguia a faixa atual e o condicionamento só subia; o ritmo do corpo usava limites diferentes do modelo (108 dias em vez de 26); o treino presumido criava déficit; arquivo danificado gerava nota; treinos do dia somados inventavam força; `stiff` no pico de uma dor de cabeça.
-- 356 testes.
+- 368 testes (356 da Fase 3c + 12 das correções da auditoria).
+
+### Correções da auditoria (publicadas na main antes da Fase 3c, entram na 0.7.0)
+
+- O runtime interrompe a gravação se `status.json` estiver inválido ou desaparecer durante a execução. A atualização de um Kin preserva os outros registros.
+- Uma rodada atrasada não sobrescreve o estado salvo por uma execução mais recente. Notas já aceitas são registradas antes da leitura do humor, reduzindo os reenvios após falha na gravação final.
+- O motor mantém o ponto já simulado quando o relógio recua, divide o tempo à meia-noite local e preserva milissegundos no contador diário após salvar e recarregar.
+- O bootstrap rejeita durações negativas em texto. Bebidas inválidas não hidratam nem contam como acompanhamento da refeição, e uma duração inválida de lazer mantém o crédito da sessão.
+- A tela restaura as preferências salvas depois de uma falha de gravação. Se uma ação expirar, a tela aguarda a resposta pendente antes de enviar outra ação de mesmo nome.
+- 12 testes de regressão adicionados. 338 testes no total.
 
 ## 0.6.0 · 30 nov 2026 (Fase 3b: ciclo e gravidez)
 - O ciclo vira um estado que evolui na virada do dia (`src/core/cycle.js`): varia ±1–2 dias por ciclo, atrasa 1–3 dias por estresse antes da ovulação (gripe, noite curta, treino em excesso) e não varia na pílula.

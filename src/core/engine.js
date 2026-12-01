@@ -581,11 +581,17 @@ export function applyMeal({ values, state, portion, mealProfile = 'balanced', fo
   return round(gain, 2);
 }
 
+function validDrink(amount, type = 'regular') {
+  return Object.prototype.hasOwnProperty.call(DRINK_VOLUMES, amount)
+    && (type === 'regular' || type === 'caffeinated' || type === 'alcoholic');
+}
+
 /** Applies a consumed drink (hydration, bladder diuresis, diminishing caffeine + 50% loan, or alcohol units). */
 export function applyDrink({ values, state, profile, amount, type = 'regular', alcohol = 'none', drink = '', at }) {
-  const vol = DRINK_VOLUMES[amount] || 0;
-  if (!vol) return { hydrationGain: 0, energyGain: 0, alcoholAdded: 0 };
-  const strengthKey = type === 'alcoholic' ? (STANDARD_DRINKS[alcohol] ? alcohol : 'light') : 'none';
+  if (!validDrink(amount, type)) return { hydrationGain: 0, energyGain: 0, alcoholAdded: 0 };
+  const vol = DRINK_VOLUMES[amount];
+  const strength = Object.prototype.hasOwnProperty.call(STANDARD_DRINKS, alcohol) ? alcohol : 'light';
+  const strengthKey = type === 'alcoholic' ? strength : 'none';
   const hydMult = type === 'regular' ? 1.0 : type === 'caffeinated' ? 0.8 : (strengthKey === 'strong' ? 0 : 0.3);
   const hydrationGain = vol * hydMult;
   if (values.thirst !== undefined) {
@@ -637,8 +643,8 @@ export function applyDrink({ values, state, profile, amount, type = 'regular', a
  * A gap over 45 minutes starts a fresh session.
  */
 export function applySessionCredit(session, duration, at) {
-  const target = SESSION_POINTS[duration] || 0;
-  if (!target) return { delta: 0, session: null };
+  if (!Object.prototype.hasOwnProperty.call(SESSION_POINTS, duration)) return { delta: 0, session };
+  const target = SESSION_POINTS[duration];
   const atMs = at.getTime();
   const active = Boolean(session && session.updatedAt && atMs - Date.parse(session.updatedAt) <= 45 * 60000);
   const prev = active ? (session.credited || 0) : 0;
@@ -849,11 +855,12 @@ export function applySceneEvents({ values, state, profile, health = null, events
   // Washing that came first: what follows meets the Kin clean, so the snapshot takes the washed Hygiene.
   if (applied.includes('hygiene') && values.hygiene !== undefined) snapshot.hygiene = values.hygiene;
   if (of('bathroom').length && values.bladder !== undefined) { values.bladder = 100; applied.push('bathroom'); }
+  const drinks = of('drink').filter((e) => validDrink(e.amount, e.type));
   for (const e of of('meal')) {
-    applyMeal({ values, state, portion: e.portion, mealProfile: e.mealProfile, food: e.food, withDrink: e.withDrink ?? of('drink').length > 0, health, at });
+    applyMeal({ values, state, portion: e.portion, mealProfile: e.mealProfile, food: e.food, withDrink: e.withDrink ?? drinks.length > 0, health, at });
     applied.push('meal');
   }
-  for (const e of of('drink')) {
+  for (const e of drinks) {
     applyDrink({ values, state, profile, amount: e.amount, type: e.type, alcohol: e.alcohol, drink: e.drink, at });
     applied.push('drink');
   }
@@ -865,7 +872,8 @@ export function applySceneEvents({ values, state, profile, health = null, events
     applyExercise({ values, state, intensity: exercise.intensity, focus: exercise.focus, at, snapshot });
     applied.push('exercise');
   } else {
-    const fun = of('fun')[0];
+    const fun = of('fun').find((e) => e.engagement === 'boring'
+      || ((e.engagement === 'loved' || e.engagement === 'mild') && Object.prototype.hasOwnProperty.call(SESSION_POINTS, e.duration)));
     const social = of('social')[0];
     const mentalBefore = values.mental;
     let socialMental = 0;
@@ -991,20 +999,26 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
   const fromDay = dayKey(from, tz);
   let curDay = state.day && daysBetween(fromDay, state.day) <= 1 ? state.day : fromDay;
 
-  for (let t = from.getTime(); t < end; t += STEP_MS) {
-    const dt = Math.min(STEP_MS, end - t);
+  let stepDay = fromDay;
+  let limit = Math.min(from.getTime() + STEP_MS, end);
+  for (let t = from.getTime(); t < end;) {
+    const limitDate = new Date(limit);
+    const limitDay = dayKey(limitDate, tz);
+    const midnight = limitDay > stepDay ? startOfDay(limitDate, tz).getTime() : limit;
+    const stepEnd = midnight > t ? midnight : limit;
+    const dt = stepEnd - t;
     const hours = dt / 3600e3;
     const mid = new Date(t + dt / 2);
-    const stepDay = dayKey(mid, tz);
 
     // Midnight rollover: every day crossed gets its daily work, in order.
     // Only forward: a clock that went back never runs an already-processed day again.
     if (stepDay > curDay) {
-      health = newDay({ day: stepDay, state, health, profile, kinId, at: startOfDay(mid, tz) });
+      health = newDay({ day: stepDay, state, health, profile, kinId, at: startOfDay(new Date(t), tz) });
       curDay = stepDay;
       phases.clear();
     }
-    state.dayTrackedMin = (state.dayTrackedMin || 0) + Math.round(dt / 60000);
+    // Keep milliseconds exact across partial steps and save/reload while retaining the stored unit.
+    state.dayTrackedMin = (Math.round((state.dayTrackedMin || 0) * 60000) + dt) / 60000;
 
     // Track Energy=0 start at step entry if already 0
     if (!state.asleep && values.energy !== undefined && uiVal(values.energy) === 0 && !state.zeroEnergySince) {
@@ -1205,9 +1219,12 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
         health = maybeAllergy({ rolls: rollsOf(stepDay), profile, at });
       }
     }
+    t = stepEnd;
+    stepDay = limitDay;
+    if (t === limit) limit = Math.min(limit + STEP_MS, end);
   }
 
-  // A run that ends right on (or just past) midnight turns the day now, so the next run never skips that day's work.
+  // A run that ends right on midnight turns the day now, so the next run never skips that day's work.
   if (end > from.getTime() && dayKey(new Date(end), tz) > curDay) {
     const endDay = dayKey(new Date(end), tz);
     health = newDay({ day: endDay, state, health, profile, kinId, at: startOfDay(new Date(end), tz) });
