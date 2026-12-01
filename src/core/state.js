@@ -32,6 +32,9 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {string|null} lastReadAt
  * @property {string|null} nextCheckAt
  * @property {string|null} inChatSince when the person came back to the chat (null: unknown, or away)
+ * @property {{ lastAt: string|null, readAt: string|null, none: boolean }|null} contact the last contact reading (the
+ *   mood's `last_from_person`): when the person last wrote, and when that was read; `none`: no message visible
+ * @property {RelationshipEntry|null} relationship the bond with the person, for the screen and the note
  * @property {Object<string, NeedState>} needs
  * @property {Health|null} health
  * @property {CycleEntry|null} cycle
@@ -140,6 +143,19 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {string|null} soreFrom sore muscles from then (12 h after an intense workout of a sedentary/normal Kin)
  * @property {string|null} soreUntil until then (30 h)
  * @property {{ key: string, at: string }|null} physicalNote the last [physical] note (its text) and when
+ * @property {Relationships|null} relationships the bonds (relationships.js): the person's, and others' from Phase 4
+ * @property {{ key: string, at: string }|null} relationshipsNote the last [relationships] note (its text) and when
+ * @property {string|null} painkillerUntil a painkiller taken in a scene eases headache, flu and cramps until then
+ */
+/**
+ * @typedef {{ summary: string, severity: number, repaired: boolean, lastRepairAt: string|null }} Hurt
+ * @typedef {{ id: string, name: string, type: string, duration: string, seedKey: string|null, seededAt: string,
+ *   seenAt: string, affection: number, trust: number, ceiling: number|null, lastContactAt: string|null,
+ *   contactReadAt: string|null, reading: { readAt: string, hours: number|null, since: string, chain: number, chainFrom: string }|null,
+ *   pending: { at: string, readAt: string }|null, noise: number|null, untrusted: boolean, goodReading: { at: string, readAt: string }|null, talk: { creditH: number, stopped: boolean }|null,
+ *   lastCool: { at: string, amount: number, ceilingSet: boolean }|null, gainDay: string|null, affectionGain: number, trustGain: number,
+ *   unresolvedHurt: Hurt|null }} Target
+ * @typedef {{ targets: Object<string, Target>, shock: { until: string, cooldownUntil: string, count: number }|null }} Relationships
  */
 /**
  * The cycle on the person's day, for the screen and the notes. `pregnancy` is the body's truth, shown to the person;
@@ -147,6 +163,13 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * `cramps`: 0 none, 1 cramps, 2 strong cramps (the heavy days, by the profile's symptoms).
  * @typedef {{ phase: string, day: number, length: number, late: number, flow: 'heavy'|'light'|null, cramps: number,
  *   pregnancy: { week: number, trimester: number, told: boolean }|null, postpartumWeek: number|null }} CycleEntry
+ */
+
+/**
+ * The bond with the person on the screen (relationships.js relationshipEntry): affection and trust, and their band,
+ * are for the person only and never told to the Kin; `quietDays` is the days without a message when it is relevant.
+ * @typedef {{ type: string, duration: string, affection: number, trust: number, band: string, quietDays: number|null,
+ *   shock: boolean, hurt: boolean }} RelationshipEntry
  */
 
 /**
@@ -179,8 +202,15 @@ export const CHOICES = {
   frame: ['narrow', 'medium', 'broad'],
   bodyShape: ['slender', 'lean', 'average', 'curvy_soft', 'athletic_muscular', 'stocky', 'plus_size'],
   activityLevel: ['sedentary', 'normal', 'active', 'athletic'],
-  relation: ['friend', 'partner', 'family', 'other'],
+  relationshipType: ['acquaintance', 'friend', 'close_friend', 'crush', 'partner', 'married', 'ex', 'family'],
+  loveLanguage: ['quality_time', 'words', 'acts_of_service', 'physical_touch', 'gifts'],
+  loveLanguage2: ['none', 'quality_time', 'words', 'acts_of_service', 'physical_touch', 'gifts'],
+  jealousy: ['secure', 'normal', 'jealous'],
+  forgiveness: ['forgiving', 'normal', 'holds-grudges'],
 };
+
+/** 0.7.0 and before: `relation` (friend / partner / family / other) is the relationship type now. */
+const LEGACY_RELATION = { friend: 'friend', partner: 'partner', family: 'family', other: 'acquaintance' };
 
 /**
  * What KinState knows about one Kin.
@@ -189,8 +219,9 @@ export const CHOICES = {
  *   appetite: string, hydration: string, alcoholTolerance: string, neatness: string, immunity: string,
  *   allergies: string, cycle: boolean, cycleLength: number, lastPeriod: string|null, symptoms: string,
  *   periodLibido: string, contraception: string, fertility: string, pregnancyEnabled: boolean,
- *   libido: string, relation: string, bladderAccidents: boolean, frame: string, bodyShape: string,
- *   activityLevel: string }} Profile
+ *   libido: string, bladderAccidents: boolean, frame: string, bodyShape: string, activityLevel: string,
+ *   relationshipType: string, relationshipSince: string|null, loveLanguage: string, loveLanguage2: string,
+ *   jealousy: string, forgiveness: string }} Profile
  */
 /** @type {Profile} */
 export const PROFILE_DEFAULTS = {
@@ -202,8 +233,10 @@ export const PROFILE_DEFAULTS = {
   immunity: 'normal', allergies: '',
   cycle: false, cycleLength: 28, lastPeriod: null,
   symptoms: 'moderate', periodLibido: 'drops', contraception: 'none', fertility: 'usual', pregnancyEnabled: false,
-  libido: 'medium', relation: 'friend', bladderAccidents: false,
+  libido: 'medium', bladderAccidents: false,
   frame: 'medium', bodyShape: 'average', activityLevel: 'normal',
+  relationshipType: 'friend', relationshipSince: null, loveLanguage: 'quality_time', loveLanguage2: 'none',
+  jealousy: 'normal', forgiveness: 'normal',
 };
 
 /**
@@ -261,6 +294,7 @@ export function normalizeProfile(raw) {
     allergies: oneLine(p.allergies, 80),
     cycle: p.cycle === true, cycleLength: int(p.cycleLength, 21, 40, d.cycleLength), lastPeriod: day(p.lastPeriod),
     pregnancyEnabled: p.pregnancyEnabled === true, bladderAccidents: p.bladderAccidents === true,
+    relationshipSince: day(p.relationshipSince),
   };
   for (const [key, options] of Object.entries(CHOICES)) {
     let def = d[key];
@@ -268,8 +302,12 @@ export function normalizeProfile(raw) {
     if (key === 'sleepTrait' && !p.sleepTrait && legacyTraits.includes('light-sleeper')) def = 'light-sleeper';
     // 0.5.0 and before: `pill: true` is the pill as contraception.
     if (key === 'contraception' && p.contraception === undefined && p.pill === true) def = 'pill';
+    // 0.7.0 and before: `relation` becomes the relationship type.
+    if (key === 'relationshipType' && p.relationshipType === undefined && typeof p.relation === 'string'
+      && Object.prototype.hasOwnProperty.call(LEGACY_RELATION, p.relation)) def = LEGACY_RELATION[p.relation];
     out[key] = oneOf(p[key], options, def);
   }
+  if (out.loveLanguage2 === out.loveLanguage) out.loveLanguage2 = 'none';
   return out;
 }
 
@@ -622,6 +660,94 @@ function normalizeCycleEntry(raw) {
   };
 }
 
+const REL_TYPES = CHOICES.relationshipType;
+const REL_DURATIONS = ['new', 'established', 'long_term', 'deep_history'];
+const TARGET_ID = /^(user|kin:.{1,80}|npc:.{1,80})$/;
+const score = (v, def) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Math.min(100, Math.max(0, Number(v))) * 1e4) / 1e4 : def);
+
+/** One target, or null when it cannot be read (a damaged person's bond then re-seeds from the profile). */
+function normalizeTarget(id, raw) {
+  if (!isObj(raw) || REL_TYPES.indexOf(raw.type) < 0 || !isoOrNull(raw.seededAt)) return null;
+  const affection = score(raw.affection, null);
+  const trust = score(raw.trust, null);
+  if (affection === null || trust === null) return null;
+  const ceiling = score(raw.ceiling, null);
+  const h = raw.unresolvedHurt;
+  const sev = isObj(h) ? score(h.severity, null) : null;
+  return {
+    id,
+    name: oneLine(raw.name, 60),
+    type: raw.type,
+    duration: oneOf(raw.duration, REL_DURATIONS, 'established'),
+    seedKey: typeof raw.seedKey === 'string' ? oneLine(raw.seedKey, 80) : null,
+    seededAt: raw.seededAt,
+    seenAt: isoOrNull(raw.seenAt) || raw.seededAt,
+    affection,
+    trust,
+    // A ceiling is only a level above affection that talk can restore to.
+    ceiling: ceiling !== null && ceiling > affection ? ceiling : null,
+    lastContactAt: isoOrNull(raw.lastContactAt),
+    contactReadAt: isoOrNull(raw.contactReadAt),
+    gainDay: day(raw.gainDay),
+    affectionGain: nonNeg(raw.affectionGain, 14, 4),
+    trustGain: nonNeg(raw.trustGain, 4, 4),
+    reading: isObj(raw.reading) && isoOrNull(raw.reading.readAt) && isoOrNull(raw.reading.since)
+      ? {
+        readAt: raw.reading.readAt, hours: raw.reading.hours == null || !Number.isFinite(Number(raw.reading.hours)) ? null : nonNeg(raw.reading.hours, 48, 4), since: raw.reading.since,
+        chain: int(raw.reading.chain, 1, 1e6, 1), chainFrom: isoOrNull(raw.reading.chainFrom) || raw.reading.readAt,
+      }
+      : null,
+    pending: isObj(raw.pending) && isoOrNull(raw.pending.at) && isoOrNull(raw.pending.readAt) ? { at: raw.pending.at, readAt: raw.pending.readAt } : null,
+    // Unknown or unreadable: null, which the reading logic takes as "on the limit" (unproven).
+    untrusted: raw.untrusted === true,
+    goodReading: isObj(raw.goodReading) && isoOrNull(raw.goodReading.at) && isoOrNull(raw.goodReading.readAt) ? { at: raw.goodReading.at, readAt: raw.goodReading.readAt } : null,
+    noise: raw.noise == null || raw.noise === '' || !Number.isFinite(Number(raw.noise)) ? null : Math.min(1, Math.max(0, Number(raw.noise))),
+    talk: isObj(raw.talk) ? { creditH: nonNeg(raw.talk.creditH, 2, 4), stopped: raw.talk.stopped === true } : null,
+    lastCool: isObj(raw.lastCool) && isoOrNull(raw.lastCool.at) ? { at: raw.lastCool.at, amount: nonNeg(raw.lastCool.amount, 10, 4), ceilingSet: raw.lastCool.ceilingSet === true } : null,
+    unresolvedHurt: sev !== null && sev >= 15 ? { summary: oneLine(h.summary, 60), severity: sev, repaired: h.repaired === true, lastRepairAt: isoOrNull(h.lastRepairAt) } : null,
+  };
+}
+
+/** The relationships record (relationships.js), or null. At most 12 targets; unreadable ones are dropped. */
+export function normalizeRelationships(raw) {
+  if (!isObj(raw)) return null;
+  /** @type {Object<string, any>} */
+  const targets = {};
+  if (isObj(raw.targets)) {
+    for (const id of Object.keys(raw.targets)) {
+      if (!TARGET_ID.test(id) || Object.keys(targets).length >= 12) continue;
+      const t = normalizeTarget(id, raw.targets[id]);
+      if (t) targets[id] = t;
+    }
+  }
+  const s = raw.shock;
+  const shock = isObj(s) && isoOrNull(s.until) && isoOrNull(s.cooldownUntil) ? { until: s.until, cooldownUntil: s.cooldownUntil, count: int(s.count, 0, 1e6, 1) } : null;
+  return { targets, shock };
+}
+
+const DURATION_WORDS = REL_DURATIONS;
+const BOND_BANDS = ['solid', 'cooling', 'strained', 'breaking'];
+/** @returns {RelationshipEntry|null} */
+function normalizeRelationshipEntry(raw) {
+  if (!isObj(raw) || REL_TYPES.indexOf(raw.type) < 0) return null;
+  return {
+    type: raw.type,
+    duration: oneOf(raw.duration, DURATION_WORDS, 'established'),
+    affection: int(raw.affection, 0, 100, 0),
+    trust: int(raw.trust, 0, 100, 0),
+    band: oneOf(raw.band, BOND_BANDS, 'solid'),
+    quietDays: raw.quietDays == null ? null : int(raw.quietDays, 1, 10000, null),
+    shock: raw.shock === true,
+    hurt: raw.hurt === true,
+  };
+}
+
+/** The last contact reading, or null. */
+function normalizeContact(raw) {
+  if (!isObj(raw) || !isoOrNull(raw.readAt)) return null;
+  return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true };
+}
+
 /** @returns {Engine|null} */
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
@@ -651,6 +777,9 @@ function normalizeEngine(raw) {
     healthNote: /** @type {any} */ (note(raw.healthNote, 'key')),
     physical: normalizePhysical(raw.physical),
     physicalNote: /** @type {any} */ (note(raw.physicalNote, 'key')),
+    relationships: normalizeRelationships(raw.relationships),
+    relationshipsNote: /** @type {any} */ (note(raw.relationshipsNote, 'key')),
+    painkillerUntil: isoOrNull(raw.painkillerUntil),
   };
 }
 
@@ -666,10 +795,12 @@ export function normalizeEntry(raw) {
     lastReadAt: isoOrNull(e.lastReadAt),
     nextCheckAt: isoOrNull(e.nextCheckAt),
     inChatSince: isoOrNull(e.inChatSince),
+    contact: normalizeContact(e.contact),
     needs,
     health: normalizeHealth(e.health),
     cycle: normalizeCycleEntry(e.cycle),
     physical: normalizePhysicalEntry(e.physical),
+    relationship: normalizeRelationshipEntry(e.relationship),
     cycleHeld: isObj(e.cycleHeld) && ['pregnancy', 'postpartum'].indexOf(e.cycleHeld.kind) >= 0 ? { kind: e.cycleHeld.kind, told: e.cycleHeld.told === true } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),

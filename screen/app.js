@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.7.0';
+const APP_VERSION = '0.8.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -328,6 +328,7 @@ Format: minified JSON only, on one line; no code fence or comment.
 "intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.
 "about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.
 "cause": what it is about, in your own words, at most 10 words.
+"last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
 The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
@@ -357,6 +358,7 @@ const { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampValu
 
 
 
+
 const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
 
 const CHOICES = {
@@ -379,8 +381,14 @@ const CHOICES = {
   frame: ['narrow', 'medium', 'broad'],
   bodyShape: ['slender', 'lean', 'average', 'curvy_soft', 'athletic_muscular', 'stocky', 'plus_size'],
   activityLevel: ['sedentary', 'normal', 'active', 'athletic'],
-  relation: ['friend', 'partner', 'family', 'other'],
+  relationshipType: ['acquaintance', 'friend', 'close_friend', 'crush', 'partner', 'married', 'ex', 'family'],
+  loveLanguage: ['quality_time', 'words', 'acts_of_service', 'physical_touch', 'gifts'],
+  loveLanguage2: ['none', 'quality_time', 'words', 'acts_of_service', 'physical_touch', 'gifts'],
+  jealousy: ['secure', 'normal', 'jealous'],
+  forgiveness: ['forgiving', 'normal', 'holds-grudges'],
 };
+
+const LEGACY_RELATION = { friend: 'friend', partner: 'partner', family: 'family', other: 'acquaintance' };
 
 const PROFILE_DEFAULTS = {
   age: 28,
@@ -391,8 +399,10 @@ const PROFILE_DEFAULTS = {
   immunity: 'normal', allergies: '',
   cycle: false, cycleLength: 28, lastPeriod: null,
   symptoms: 'moderate', periodLibido: 'drops', contraception: 'none', fertility: 'usual', pregnancyEnabled: false,
-  libido: 'medium', relation: 'friend', bladderAccidents: false,
+  libido: 'medium', bladderAccidents: false,
   frame: 'medium', bodyShape: 'average', activityLevel: 'normal',
+  relationshipType: 'friend', relationshipSince: null, loveLanguage: 'quality_time', loveLanguage2: 'none',
+  jealousy: 'normal', forgiveness: 'normal',
 };
 
 
@@ -441,14 +451,18 @@ function normalizeProfile(raw) {
     allergies: oneLine(p.allergies, 80),
     cycle: p.cycle === true, cycleLength: int(p.cycleLength, 21, 40, d.cycleLength), lastPeriod: day(p.lastPeriod),
     pregnancyEnabled: p.pregnancyEnabled === true, bladderAccidents: p.bladderAccidents === true,
+    relationshipSince: day(p.relationshipSince),
   };
   for (const [key, options] of Object.entries(CHOICES)) {
     let def = d[key];
     if (key === 'appetite' && !p.appetite && legacyTraits.includes('big-eater')) def = 'big-eater';
     if (key === 'sleepTrait' && !p.sleepTrait && legacyTraits.includes('light-sleeper')) def = 'light-sleeper';
     if (key === 'contraception' && p.contraception === undefined && p.pill === true) def = 'pill';
+    if (key === 'relationshipType' && p.relationshipType === undefined && typeof p.relation === 'string'
+      && Object.prototype.hasOwnProperty.call(LEGACY_RELATION, p.relation)) def = LEGACY_RELATION[p.relation];
     out[key] = oneOf(p[key], options, def);
   }
+  if (out.loveLanguage2 === out.loveLanguage) out.loveLanguage2 = 'none';
   return out;
 }
 
@@ -772,6 +786,87 @@ function normalizeCycleEntry(raw) {
   };
 }
 
+const REL_TYPES = CHOICES.relationshipType;
+const REL_DURATIONS = ['new', 'established', 'long_term', 'deep_history'];
+const TARGET_ID = /^(user|kin:.{1,80}|npc:.{1,80})$/;
+const score = (v, def) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Math.min(100, Math.max(0, Number(v))) * 1e4) / 1e4 : def);
+
+function normalizeTarget(id, raw) {
+  if (!isObj(raw) || REL_TYPES.indexOf(raw.type) < 0 || !isoOrNull(raw.seededAt)) return null;
+  const affection = score(raw.affection, null);
+  const trust = score(raw.trust, null);
+  if (affection === null || trust === null) return null;
+  const ceiling = score(raw.ceiling, null);
+  const h = raw.unresolvedHurt;
+  const sev = isObj(h) ? score(h.severity, null) : null;
+  return {
+    id,
+    name: oneLine(raw.name, 60),
+    type: raw.type,
+    duration: oneOf(raw.duration, REL_DURATIONS, 'established'),
+    seedKey: typeof raw.seedKey === 'string' ? oneLine(raw.seedKey, 80) : null,
+    seededAt: raw.seededAt,
+    seenAt: isoOrNull(raw.seenAt) || raw.seededAt,
+    affection,
+    trust,
+    ceiling: ceiling !== null && ceiling > affection ? ceiling : null,
+    lastContactAt: isoOrNull(raw.lastContactAt),
+    contactReadAt: isoOrNull(raw.contactReadAt),
+    gainDay: day(raw.gainDay),
+    affectionGain: nonNeg(raw.affectionGain, 14, 4),
+    trustGain: nonNeg(raw.trustGain, 4, 4),
+    reading: isObj(raw.reading) && isoOrNull(raw.reading.readAt) && isoOrNull(raw.reading.since)
+      ? {
+        readAt: raw.reading.readAt, hours: raw.reading.hours == null || !Number.isFinite(Number(raw.reading.hours)) ? null : nonNeg(raw.reading.hours, 48, 4), since: raw.reading.since,
+        chain: int(raw.reading.chain, 1, 1e6, 1), chainFrom: isoOrNull(raw.reading.chainFrom) || raw.reading.readAt,
+      }
+      : null,
+    pending: isObj(raw.pending) && isoOrNull(raw.pending.at) && isoOrNull(raw.pending.readAt) ? { at: raw.pending.at, readAt: raw.pending.readAt } : null,
+    untrusted: raw.untrusted === true,
+    goodReading: isObj(raw.goodReading) && isoOrNull(raw.goodReading.at) && isoOrNull(raw.goodReading.readAt) ? { at: raw.goodReading.at, readAt: raw.goodReading.readAt } : null,
+    noise: raw.noise == null || raw.noise === '' || !Number.isFinite(Number(raw.noise)) ? null : Math.min(1, Math.max(0, Number(raw.noise))),
+    talk: isObj(raw.talk) ? { creditH: nonNeg(raw.talk.creditH, 2, 4), stopped: raw.talk.stopped === true } : null,
+    lastCool: isObj(raw.lastCool) && isoOrNull(raw.lastCool.at) ? { at: raw.lastCool.at, amount: nonNeg(raw.lastCool.amount, 10, 4), ceilingSet: raw.lastCool.ceilingSet === true } : null,
+    unresolvedHurt: sev !== null && sev >= 15 ? { summary: oneLine(h.summary, 60), severity: sev, repaired: h.repaired === true, lastRepairAt: isoOrNull(h.lastRepairAt) } : null,
+  };
+}
+
+function normalizeRelationships(raw) {
+  if (!isObj(raw)) return null;
+  const targets = {};
+  if (isObj(raw.targets)) {
+    for (const id of Object.keys(raw.targets)) {
+      if (!TARGET_ID.test(id) || Object.keys(targets).length >= 12) continue;
+      const t = normalizeTarget(id, raw.targets[id]);
+      if (t) targets[id] = t;
+    }
+  }
+  const s = raw.shock;
+  const shock = isObj(s) && isoOrNull(s.until) && isoOrNull(s.cooldownUntil) ? { until: s.until, cooldownUntil: s.cooldownUntil, count: int(s.count, 0, 1e6, 1) } : null;
+  return { targets, shock };
+}
+
+const DURATION_WORDS = REL_DURATIONS;
+const BOND_BANDS = ['solid', 'cooling', 'strained', 'breaking'];
+function normalizeRelationshipEntry(raw) {
+  if (!isObj(raw) || REL_TYPES.indexOf(raw.type) < 0) return null;
+  return {
+    type: raw.type,
+    duration: oneOf(raw.duration, DURATION_WORDS, 'established'),
+    affection: int(raw.affection, 0, 100, 0),
+    trust: int(raw.trust, 0, 100, 0),
+    band: oneOf(raw.band, BOND_BANDS, 'solid'),
+    quietDays: raw.quietDays == null ? null : int(raw.quietDays, 1, 10000, null),
+    shock: raw.shock === true,
+    hurt: raw.hurt === true,
+  };
+}
+
+function normalizeContact(raw) {
+  if (!isObj(raw) || !isoOrNull(raw.readAt)) return null;
+  return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true };
+}
+
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
   const values = {};
@@ -798,6 +893,9 @@ function normalizeEngine(raw) {
     healthNote: /** @type {any} */ (note(raw.healthNote, 'key')),
     physical: normalizePhysical(raw.physical),
     physicalNote: /** @type {any} */ (note(raw.physicalNote, 'key')),
+    relationships: normalizeRelationships(raw.relationships),
+    relationshipsNote: /** @type {any} */ (note(raw.relationshipsNote, 'key')),
+    painkillerUntil: isoOrNull(raw.painkillerUntil),
   };
 }
 
@@ -811,10 +909,12 @@ function normalizeEntry(raw) {
     lastReadAt: isoOrNull(e.lastReadAt),
     nextCheckAt: isoOrNull(e.nextCheckAt),
     inChatSince: isoOrNull(e.inChatSince),
+    contact: normalizeContact(e.contact),
     needs,
     health: normalizeHealth(e.health),
     cycle: normalizeCycleEntry(e.cycle),
     physical: normalizePhysicalEntry(e.physical),
+    relationship: normalizeRelationshipEntry(e.relationship),
     cycleHeld: isObj(e.cycleHeld) && ['pregnancy', 'postpartum'].indexOf(e.cycleHeld.kind) >= 0 ? { kind: e.cycleHeld.kind, told: e.cycleHeld.told === true } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),
@@ -833,7 +933,7 @@ function normalizeStatus(raw) {
   if (isObj(o.kins)) for (const [id, e] of Object.entries(o.kins)) if (id) kins[id] = normalizeEntry(e);
   return { v: 1, runVersion: typeof o.runVersion === 'string' ? o.runVersion : null, kins };
 }
-return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeCycleState, normalizePhysical, normalizeEntry, normalizeStatus };
+return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeCycleState, normalizePhysical, normalizeRelationships, normalizeEntry, normalizeStatus };
 });
 
 __def("src/screen/announcer.js", function () {
@@ -1660,6 +1760,7 @@ const { CHOICES } = __req("src/core/state.js");
 const { formatClock } = __req("src/core/format.js");
 const { avatar, backButton, possessive, SHAPE_WORDS } = __req("src/screen/views/common.js");
 
+const LOVE = { quality_time: 'Quality time', words: 'Words', acts_of_service: 'Acts of service', physical_touch: 'Touch', gifts: 'Gifts' };
 const WORDS = {
   socialRoutine: { low: 'Low', medium: 'Medium', high: 'High' },
   personality: { introvert: 'Introvert', neutral: 'Neutral', extrovert: 'Extrovert' },
@@ -1677,7 +1778,11 @@ const WORDS = {
   contraception: { none: 'None', pill: 'Pill', iud: 'IUD or implant' },
   fertility: { lower: 'Lower', usual: 'Usual', higher: 'Higher' },
   libido: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
-  relation: { friend: 'Friend', partner: 'Partner', family: 'Family', other: 'Other' },
+  relationshipType: { acquaintance: 'Acquaintance', friend: 'Friend', close_friend: 'Close friend', crush: 'Crush', partner: 'Partner', married: 'Married', ex: 'Ex', family: 'Family' },
+  loveLanguage: LOVE,
+  loveLanguage2: { none: 'None', ...LOVE },
+  jealousy: { secure: 'Secure', normal: 'Normal', jealous: 'Jealous' },
+  forgiveness: { forgiving: 'Forgiving', normal: 'Normal', 'holds-grudges': 'Holds grudges' },
   frame: { narrow: 'Narrow', medium: 'Medium', broad: 'Broad' },
   bodyShape: SHAPE_WORDS,
   activityLevel: { sedentary: 'Sedentary', normal: 'Normal', active: 'Active', athletic: 'Athletic' },
@@ -1780,7 +1885,16 @@ function renderProfile(v, kin) {
 
         h('h2', { class: 'form-section' }, 'Desire and relationships'),
         choice(v, 'libido', 'Libido', 'None turns Desire off.'),
-        choice(v, 'relation', `${kin.name} is your…`),
+
+        h('h2', { class: 'form-section' }, 'The bond with you'),
+        choice(v, 'relationshipType', `${kin.name} is your…`, 'Changing this or the date starts the bond again from its usual level.'),
+        h('label', { class: 'label', for: 'f-relationshipSince' }, 'Together since'),
+        h('input', { id: 'f-relationshipSince', class: 'text-input', type: 'date', value: d.relationshipSince || '', 'data-key': 'f-relationshipSince', onChange: (ev) => v.store.setDraft({ relationshipSince: ev.target.value || null }) }),
+        h('p', { class: 'help' }, 'How long you have known each other. A long bond weathers a few quiet days; a new one cools faster.'),
+        choice(v, 'loveLanguage', 'Love language'),
+        choice(v, 'loveLanguage2', 'Second love language'),
+        choice(v, 'jealousy', 'Jealousy', 'How hard a breach of trust lands.'),
+        choice(v, 'forgiveness', 'Forgiveness', 'How fast a hurt fades after a real apology.'),
 
         h('button', { type: 'button', class: 'btn primary block block-gap', 'data-key': 'save-profile', onClick: () => v.store.saveProfile() }, 'Save profile'),
         v.S.savedAt ? h('p', { class: 'saved', 'data-testid': 'saved' }, icon('check', { size: 16 }), ` Saved at ${formatClock(v.S.savedAt, { timeZone: v.tz, now: v.now })}`) : null)),
@@ -1904,6 +2018,15 @@ function physicalLine(p) {
   return `Fitness ${p.fitness} of 100, ${p.band}. Body: ${body}.${p.sore ? ' Sore muscles.' : ''}${p.stiff ? ' Stiff from days without moving.' : ''}`;
 }
 
+const BOND_TYPE = { acquaintance: 'Acquaintance', friend: 'Friend', close_friend: 'Close friend', crush: 'Crush', partner: 'Partner', married: 'Married', ex: 'Ex', family: 'Family' };
+const BOND_TIME = { new: 'under a month', established: 'months', long_term: 'years', deep_history: 'over five years' };
+const BOND_BAND = { solid: 'solid', cooling: 'cooling or shaken', strained: 'worn, in crisis', breaking: 'at a breaking point' };
+
+function bondLine(r) {
+  const quiet = r.quietDays ? ` No message from you in ${r.quietDays === 1 ? 'over a day' : `${r.quietDays} days`}.` : '';
+  return `${BOND_TYPE[r.type] || 'Friend'}, ${BOND_TIME[r.duration] || 'months'}. Affection ${r.affection}, trust ${r.trust}: ${BOND_BAND[r.band] || 'solid'}.${quiet}${r.hurt ? ' An unresolved hurt.' : ''}${r.shock ? ' Shaken by a recent blow.' : ''}`;
+}
+
 function renderCondition(kin, entry) {
   const rows = [];
   if (entry.health) {
@@ -1915,6 +2038,9 @@ function renderCondition(kin, entry) {
   }
   if (entry.physical) {
     rows.push(fact({ iconName: 'fitness', label: 'Fitness and body', testid: 'physical', value: physicalLine(entry.physical) }));
+  }
+  if (entry.relationship) {
+    rows.push(fact({ iconName: 'users', label: 'The bond with you', testid: 'bond', value: bondLine(entry.relationship) }));
   }
   return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
 }
@@ -1962,4 +2088,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.7.0
+// end of KinState screen 0.8.0

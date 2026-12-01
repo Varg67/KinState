@@ -398,7 +398,8 @@ export function cycleEffects(fx, profile, { nausea = false, at = null, tz = 'UTC
     const m = minutesOfDay(at, tz);
     if (m >= NAUSEA_FROM_MIN && m < NAUSEA_TO_MIN) morning = e.nausea;
   }
-  return { label: e.label, mult, mental, sleep: e.sleep ? soften(e.sleep) : 1, nausea: morning, cramps: Boolean(e.cramps && e.cramps[level] > 0) };
+  const crampsMental = (e.cramps ? e.cramps[level] : 0) * k;
+  return { label: e.label, mult, mental, crampsMental, sleep: e.sleep ? soften(e.sleep) : 1, nausea: morning, cramps: Boolean(e.cramps && e.cramps[level] > 0) };
 }
 
 /**

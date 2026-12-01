@@ -1,10 +1,11 @@
 // One Kin's entry, brought up to now: time passes in the engine since the last run, the daily counts start again on a
 // new day, and each need gets what the screen shows (value, rate and why, next band change, last refills). Also the
 // first-activation steps: the JSON keys read so far, and the start of tracking. Pure: no Node, no kin calls.
-import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, bedtimeQuality, needIdsFor } from './engine.js';
+import { PAINKILLER_HOURS, NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, bedtimeQuality, needIdsFor } from './engine.js';
 import { stepCycle, cycleView, saneCycle, cycleEffects, isHeld } from './cycle.js';
 import { seedPhysical, physicalEntry, bodyHeld, bandWithHysteresis as fitBandWithHysteresis, resolveShapeWithHysteresis, SORE_DELAY_H, SORE_HOURS } from './physical.js';
 import { INFECTIONS } from './health.js';
+import { ensureRelationships, absorbContact, relationshipEntry, shockActive, SHOCK_HOURS, SHOCK_COOLDOWN_DAYS } from './relationships.js';
 import { startingValues, NOT_READ_START } from './bootstrap.js';
 import { askedKeys } from './prompts.js';
 import { factRank, FINE } from './notes.js';
@@ -37,6 +38,7 @@ export function emptyEngine() {
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null, cycleState: null,
     immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
     physical: null, dayExercise: null, soreFrom: null, soreUntil: null, physicalNote: null,
+    relationships: null, relationshipsNote: null, painkillerUntil: null,
   };
 }
 
@@ -75,6 +77,13 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   // Physical: seeded from the profile on the first run with a Kin, and re-seeded (shape or activity level on its own)
   // when the person edits either; before the time passes, so the days run with the profile as it is now.
   if (kinId) engine.physical = seedPhysical(engine.physical || null, profile, now);
+  // Relationships: the bond with the person seeded (or re-seeded after an edit of its type or date), then the last
+  // contact reading taken in (forward only, idempotent). Before the time passes, so the days see the contact.
+  saneRelationships(engine, now);
+  if (kinId) {
+    const contact = saneContact(entry.contact, now);
+    engine.relationships = absorbContact(ensureRelationships(engine.relationships, profile, now, tz), contact, { profile, tz });
+  }
   const from = savedAt && savedAt < now ? savedAt : now;
   const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health, kinId });
   const health = run.health;
@@ -91,12 +100,14 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   const cycleHeld = held ? { kind: held.pregnancy ? 'pregnancy' : 'postpartum', told: Boolean(held.pregnancy && held.pregnancy.told) } : null;
   // Stiffness is not told while ill (an infection) nor during any condition at its peak (a headache, an allergy
   // flare): spec 12.2 rule 6. The stiff clock itself only restarts for infections (physical.js).
-  const quiet = Boolean(health && (INFECTIONS.indexOf(health.condition) >= 0 || health.stage === 'peak'));
+  // An acute rupture (the somatic shock of a hard blow in a bond) silences it too.
+  const quiet = Boolean(health && (INFECTIONS.indexOf(health.condition) >= 0 || health.stage === 'peak')) || shockActive(state.relationships, now.getTime());
   const physical = physicalEntry(state, now.getTime(), { ill: quiet, held: bodyHeld(state.cycleState) });
   if (asleep && state.sleepQuality === null) {
     state.sleepQuality = bedtimeQuality({
       values: run.values, health, phase: cyc && cyc.fx, profile,
-      caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits, at: now,
+      caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits,
+      shock: shockActive(state.relationships, now.getTime()), at: now,
     });
   }
 
@@ -139,6 +150,7 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
     cycle,
     cycleHeld,
     physical,
+    relationship: state.relationships ? relationshipEntry(state.relationships, profile, now, tz) : null,
     tellsToday: newDay ? 0 : entry.tellsToday,
     nextCheckAt: nextQuarter(now).toISOString(),
     engine: { ...state, at: now.toISOString(), values: run.values, asleep, day },
@@ -172,6 +184,60 @@ function sanePhysical(engine, now) {
     engine.soreUntil = null;
   }
   if (engine.lastExercise && Date.parse(engine.lastExercise.at) > t) engine.lastExercise = null;
+}
+
+/**
+ * What the relationships record cannot be (a damaged file, or a clock that once jumped forward) is not believed: a
+ * contact, a reading, a repair or a gain day in the future, a (re-)seed in the future, a shock or its cooldown longer
+ * than they can be from now. Unknown is the safe side: an unbelieved contact becomes unknown (never cools), never a
+ * contact now (never warms). Mutates `engine`.
+ */
+function saneRelationships(engine, now) {
+  const t = now.getTime();
+  const iso = now.toISOString();
+  const future = (x) => Boolean(x) && Date.parse(x) > t;
+  if (engine.painkillerUntil && Date.parse(engine.painkillerUntil) > t + PAINKILLER_HOURS * 3600e3) engine.painkillerUntil = null;
+  const rel = engine.relationships;
+  if (!rel) return;
+  const targets = {};
+  for (const id of Object.keys(rel.targets)) {
+    const x = { ...rel.targets[id] };
+    if (future(x.lastContactAt) || future(x.contactReadAt)) { x.lastContactAt = null; x.contactReadAt = null; }
+    if (x.reading && future(x.reading.readAt)) x.reading = null;
+    if (x.pending && (future(x.pending.at) || future(x.pending.readAt))) x.pending = null;
+    if (x.reading && future(x.reading.chainFrom)) x.reading = null;
+    if (x.goodReading && (future(x.goodReading.at) || future(x.goodReading.readAt))) x.goodReading = null;
+    if (x.lastCool && future(x.lastCool.at)) x.lastCool = null;
+    if (future(x.seededAt)) x.seededAt = iso;
+    if (future(x.seenAt)) x.seenAt = iso;
+    if (x.gainDay && x.gainDay > dayKey(now, 'UTC') && daysBetween(dayKey(now, 'UTC'), x.gainDay) > 1) { x.gainDay = null; x.affectionGain = 0; x.trustGain = 0; }
+    if (x.unresolvedHurt && future(x.unresolvedHurt.lastRepairAt)) x.unresolvedHurt = { ...x.unresolvedHurt, lastRepairAt: null };
+    targets[id] = x;
+  }
+  let shock = rel.shock;
+  if (shock && (Date.parse(shock.until) > t + SHOCK_HOURS * 3600e3 || Date.parse(shock.cooldownUntil) > t + SHOCK_COOLDOWN_DAYS * 864e5)) shock = null;
+  engine.relationships = { targets, shock };
+}
+
+/**
+ * The entry with its latest contact reading taken into the bond now (the run calls it right after the mood is read,
+ * before the [relationships] note is decided, so a note is never sent when the person is back). Idempotent: the next
+ * advance takes the same reading in again and changes nothing.
+ * @param {Entry} entry @param {{ profile: Profile, tz: string, now: Date }} options @returns {Entry}
+ */
+export function withContact(entry, { profile, tz, now }) {
+  const engine = entry.engine;
+  if (!engine || !engine.relationships) return entry;
+  const contact = saneContact(entry.contact, now);
+  const relationships = absorbContact(engine.relationships, contact, { profile, tz });
+  return { ...entry, engine: { ...engine, relationships }, relationship: relationshipEntry(relationships, profile, now, tz) };
+}
+
+/** The last contact reading, unless it is from the future or claims a message after the reading. */
+function saneContact(c, now) {
+  if (!c || !c.readAt || Date.parse(c.readAt) > now.getTime()) return null;
+  if (c.lastAt && Date.parse(c.lastAt) > Date.parse(c.readAt)) return null;
+  return c;
 }
 
 /**

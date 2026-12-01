@@ -216,5 +216,5 @@ export const ANSWERS = {
     health: 'healthy',
   }),
   again: '{"desire":"low"}',
-  mood: '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again"}',
+  mood: '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again","last_from_person":0}',
 };

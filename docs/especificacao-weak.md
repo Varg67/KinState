@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 8 · 30 nov 2026** · o código é o KinState 0.7.0 (https://github.com/Varg67/KinState)
+**Versão 9 · 1 dez 2026** · o código é o KinState 0.8.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,28 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.7 O que mudou na versão 9 (KinState 0.8.0, Fase 3d: relações e as seis regras cruzadas)
+
+Vínculo com a pessoa, com o modelo calibrado do Agente 3 e as decisões de Calidus até a Fase 4 ler gestos no chat. O detalhe está na seção 8C e em `docs/mudancas-fase3d.md`.
+
+| Mudança | Status |
+|---|---|
+| Ficha: tipo de relação (8 tipos; `relation` antigo migra), data de início (→ duração `new` / `established` / `long_term` / `deep_history` pelo calendário real), linguagem do amor principal e secundária, ciúme, perdão | Feito |
+| `engine.relationships`: um registro por alvo (só `user` é criado hoje; `canonicalTargetId` e o LRU de 12 já portados pra Fase 4), afeto e confiança 0–100, faixas 60 / 35 / 15 | Feito |
+| Contato lido na **mesma** pergunta do mood (`last_from_person`), guardado à parte em `contact`; contato desconhecido nunca esfria | Feito |
+| Revisão independente: resposta ≥ 48 h virava mensagem (a nota travava em "2 days" e o vínculo nunca esfriava); resposta constante (o exemplo ecoado, ou 0) virava conversa sem fim; ruído baixo zerava a ausência; a nota saía na execução em que a pessoa voltava; mágoa apagava o teto da ausência; ciúme com os valores da auditoria em toda mágoa; gesto que voltava o último contato; dia dos ganhos que andava pra trás; `sample/` com o `relation` antigo | Corrigido |
+| Segunda revisão: "agora" repetido fingia presença e calor (agora limitado a uma conversa de 2 h até a pessoa ser vista parando); uma candidata fazia a nota sair de novo, contada, na execução seguinte (agora segura); a leitura manual mesclada perdia a nota e o contato; uma mensagem logo antes da meia-noite esfriava ou não conforme a fase das execuções | Corrigido |
+| Revisão final: ruído barato (aleatório 0–1 h / 0–2 h, "1, 1, 0, 0", 1 / 0 alternado) impedia o esfriamento para sempre; agora três leituras seguidas a ±0,25 h e um limite de escorregões com histerese (não acreditado acima de 12 %, de novo abaixo de 8 %) | Corrigido |
+| Terceira revisão: uma conversa real de mais de ~2,5 h travava o relógio do contato (a nota dizia "5 days" com a pessoa conversando todo dia); duas leituras manuais que contavam a mesma nota a contavam duas vezes | Corrigido |
+| **Esfria com a ausência, aquece conversando** (decisão de Calidus): depois da carência do tipo (partner/married 36 h, crush 48 h, friend 120 h, acquaintance/family 168 h, ex nunca), o afeto cai por dia pela regra do modelo; conversar devolve só até o nível de antes da ausência. Confiança não se mexe até a Fase 4 | Feito |
+| Ganchos da Fase 4 portados e testados, ainda não chamados: gesto (linguagem do amor ×1,6 / ×1,3, vulnerável ×1,4, tetos diários), mágoa (`unresolvedHurt`), reparação (uma por 24 h, pelo perdão), término | Feito |
+| Choque somático (regra 5): sono ×0,85, Mental +0,30, Fome ×0,7, Desejo ×0,5 por 60 h, recarga de 14 dias; só alcançável pelos ganchos hoje | Feito |
+| Conforto da Solitude ×0,6 com vínculo sólido e a pessoa presente (mensagem confirmada nos últimos 60 min), sem tensão | Feito |
+| Analgésico unificado (regra 3): gancho `takePainkiller` (5 h) | Feito (gancho) |
+| Nota `[relationships]` no plano B (`--ttl 3`), só fatos de calendário; ordem body → health → cycle → physical → relationships | Feito |
+| `stiff` calado também durante o choque (ruptura aguda, regra 6) | Feito |
+| Linha "The bond with you" no Status e a seção "The bond with you" na ficha | Feito |
 
 ### 0.6 O que mudou na versão 8 (KinState 0.7.0, Fase 3c: físico e condicionamento)
 
@@ -797,6 +819,99 @@ No Status, em "Condition", a linha "Fitness and body": `Fitness 66 of 100, activ
 - "O dia fora da tela": os treinos presumidos não gastam Energia nem Higiene.
 - Escolhas minhas onde a especificação não dizia: os planos semanais, o valor da caminhada e o seu teto em F 55, as 48 h de `stiff` antes da caminhada do sedentário, as sementes de F, a histerese da faixa, 60 h pro `stiff`, a janela de 12 h + 30 h do `sore`, o treino mais forte do dia como o do dia, a pausa só com gravidez contada, as frases e a janela de 24 h da mudança de longo prazo.
 
+## 8C. Relações
+
+Base: Subsistema 4 da especificação de refinamento (C4.1–C4.4), as regras cruzadas da seção 12.2 e o modelo calibrado do Agente 3 (`docs/specs-and-audits/audit/agent3/test_subsystems.mjs`, `testSubsystem4RelationshipsAndSection12`). Código: `src/core/relationships.js`, com o passo diário na virada do dia dentro do `simulate()` (`src/core/engine.js`), depois da saúde, do ciclo e do físico. Testes: `tests/relationships.test.js`.
+
+### 8C.1 A ficha e o estado
+
+- **Ficha (o vínculo com a pessoa):** `relationshipType` (acquaintance / friend / close_friend / crush / partner / married / ex / family, padrão friend), `relationshipSince` (data; vazia = `established`), `loveLanguage` (quality_time / words / acts_of_service / physical_touch / gifts, padrão quality_time), `loveLanguage2` (none ou uma das cinco; igual à principal vira none), `jealousy` (secure / normal / jealous) e `forgiveness` (forgiving / normal / holds-grudges). O campo antigo `relation` migra: friend → friend, partner → partner, family → family, other → acquaintance.
+- **Duração** pelo calendário real a partir da data: `new` < 1 mês ≤ `established` < 12 meses ≤ `long_term` < 5 anos ≤ `deep_history`. Uma data no futuro é `new`.
+- **Estado** (`engine.relationships` em `status.json`, escrito só pela execução): por alvo, afeto e confiança (0–100), tipo, o teto da ausência (`ceiling`), o último contato e a última leitura de contato, os ganhos do dia, a mágoa não resolvida; e o choque somático (`shock`: até quando, recarga, contagem). Até 12 alvos (o menos visto sai primeiro; a pessoa nunca sai). `canonicalTargetId` do modelo ("my sister Sarah" = "Sarah (sister)" = `npc:sarah`) fica pronto pra Fase 4.
+- **Semente** (escolha minha; o modelo só dá partner 82/80, crush 68/58 e family 75/75): afeto / confiança por tipo — acquaintance 45/45, friend 65/65, close_friend 78/75, crush 68/58, partner 82/80, married 85/82, ex 35/30, family 75/75 — e a confiança ajustada pela duração (new −6, established 0, long_term +2, deep_history +4).
+- **Editar o tipo ou a data recomeça o vínculo:** afeto e confiança voltam à semente e o teto some; o relógio do contato, uma mágoa e um choque ficam (são fatos). A ausência passa a contar da edição (não sai nota só porque a carência do tipo novo é menor). Um tipo mudado pela história (um término na Fase 4) fica até a pessoa editar a ficha: a execução nunca grava `settings.json`.
+- **Faixas** (afeto e confiança; o vínculo é a menor das duas): 60–100 sólido · 35–59 esfriando/abalado · 15–34 desgastado/crise · 0–14 ponto de ruptura. Os números e a faixa são **só pra pessoa**, na tela; nunca vão ao Kin.
+
+### 8C.2 Ausência e conversa (decisão de Calidus, até a Fase 4 ler gestos)
+
+- **Esfria com a ausência.** Na virada de cada dia, se a ausência **conhecida** passou da carência do tipo (partner/married 36 h, crush 48 h, friend/close_friend 120 h, acquaintance/family 168 h, ex nunca), o afeto cai `1,8 × cobrança do tipo × duração` (cobrança: acquaintance 0,3, friend 0,4, crush 1,0, partner/married 1,2, family 0,3, ex 0; duração: new ×1,4, established ×1, long_term e deep_history ×0,5), até o piso do modelo (family 50, deep_history 45, long_term 25, os outros 15). Um afeto já abaixo do piso não sobe. A confiança **não** cai com a ausência (o modelo tirava 1/dia de parceiro depois de 7 dias; Calidus: só eventos reais mexem na confiança, Fase 4).
+- **Ausência conhecida** = do mais tardio entre o último contato e a (re)semente até a última leitura de contato, e só se houve leitura nas últimas 24 h da virada. **Contato desconhecido nunca esfria:** sem contato conhecido, ou com as leituras falhando ou travadas, o dia não esfria, e **um dia sem nenhuma leitura nunca é cobrado depois**. Por isso o resultado pode diferir entre execuções contínuas e uma falha do agendamento (dias sem leitura): é a escolha segura.
+- **Aquece conversando, só até onde estava.** No primeiro dia que esfria, o nível de antes fica guardado como teto. Cada mensagem nova **confirmada** da pessoa (8C.3) é conversa: o tempo desde a anterior quando estão a até 60 min uma da outra (a mesma conversa; num chat ativo com execuções a cada 15 min, uma mensagem é confirmada a cada 45 min), ou 15 min no começo de uma conversa. Uma mágoa (Fase 4) baixa o teto pelo afeto que tirou: `teto = max(afeto, teto − queda)`, então a perda da ausência continua recuperável conversando, a da mágoa não. Cada hora de conversa devolve 4 pontos × a linguagem do amor `quality_time` (principal ×1,6, secundária ×1,3), dentro do teto diário de afeto (10) e **nunca acima do teto**; chegando lá, o teto some. Sem ausência para trás, conversar não muda nada. Assim nada vira catraca: ausência e conversa alternadas nunca passam do nível de partida, e uma ausência longa seguida de conversa volta inteira. A soma é por horário das mensagens, não por número de execuções: ler mais vezes não aquece mais.
+- Determinístico: a virada lê só o estado; o contato entra no começo da execução seguinte à leitura (idempotente: a mesma leitura duas vezes conta uma). Testado: execuções longas, de 15 min e de 6 h 11 min, em UTC, São Paulo e Nova York (horário de verão), dão o mesmo vínculo; a projeção (`nextChanges`) e um `simulate` sem Kin não mexem em nada.
+
+### 8C.3 O contato (`last_from_person`)
+
+O app não sabia quando a pessoa escreveu pela última vez. Agora a pergunta do mood (seção 10.2) tem uma chave a mais, na mesma chamada: `last_from_person`, horas desde a última mensagem da pessoa no chat visível (0,5 em 0,5) ou `"none"`. A leitura vira `contact = { lastAt: leitura − horas, readAt, none }` na entrada (fora do mood).
+
+Cada leitura é uma estimativa arredondada a meia hora, então uma mensagem nova só é acreditada quando as leituras batem com o tempo passando (revisão independente):
+
+- **`"none"` e respostas de 48 h ou mais** são a mesma coisa: nenhuma mensagem visível. Só datam um último contato **desconhecido** na borda do que o Kin vê (leitura − 48 h), um limite inferior da ausência. Nunca são mensagem, e um contato conhecido não é mexido por elas.
+- **Resposta travada:** o mesmo valor repetido por 30 min ou mais (3 h para "agora", ≤ 0,25 h, que numa conversa longa é legítimo) é ruído: a leitura é **desconhecida** (não conta como leitura, então também não mantém a ausência conhecida). Um intervalo entre leituras (leitura que falhou, app parado) **não** recomeça essa contagem. O exemplo da pergunta não tem valor de `last_from_person`, pra não ser ecoado.
+- **Conversa limitada** (a contagem de presença abaixo é de antes da revisão final; veja "Confirmação por três leituras"): o app não lê o chat (só o Kin lê, pelo `kin ask`), então não dá pra conferir um Kin que erra dizendo "agora". Limite: uma conversa credita no máximo **2 h** de conversa (e só mantém a pessoa "presente" enquanto credita; depois disso uma mensagem não é acreditada); uma conversa **nova** só começa depois de uma leitura mostrar que a pessoa parou: a última mensagem conhecida com 1 h ou mais e a leitura concordando (nenhuma mais nova), ou `"none"`. Medido (testes, 4 dias de leituras a cada 15 min depois de uma ausência real): "0" travado, "0, 0, 0,5" repetido, "0 / 0,5" alternado e "0" com falhas a cada 3 h dão no máximo uma conversa: presença ≤ 3¼ h e calor ≤ 10 no total. - **Conversa real mais longa que o crédito** (terceira revisão): passado o crédito de 2 h, as mensagens seguintes não movem o último contato enquanto a conversa continua (senão um Kin que repete "0, 0, 0,5" seguraria a ausência para sempre). Quando três leituras seguidas concordam que a última mensagem tem 1 h ou mais, a pessoa parou: aquela mensagem é um fato (três leituras concordando), o último contato a alcança e uma conversa nova pode começar. Medido: conversa de 4 h ou de 6 h no dia 0 e depois 1 h por dia, com um Kin honesto: a nota fica calada, nada esfria, cada dia tem a sua conversa creditada, e depois de um silêncio real a nota começa nas 36 h contadas do fim da conversa (dentro da meia hora de arredondamento). Um Kin que nunca mostra a pessoa parando deixa o contato onde o crédito acabou, e o esfriamento volta depois da carência: o limite do item anterior continua valendo.
+- **Confirmação por três leituras e confiabilidade do Kin** (revisão final): ruído barato (respostas aleatórias de 0 a 1 h ou de 0 a 2 h, "1, 1, 0, 0" repetido, 1 / 0 alternado) concordava por acaso e travava o esfriamento para sempre. Agora:
+  - uma mensagem candidata, a pessoa vista parando, e o último contato alcançando uma conversa longa exigem **três leituras seguidas** coerentes com o tempo passando: a idade de cada uma cresce exatamente o tempo decorrido desde a anterior, com tolerância de **0,25 h** (um Kin honesto lido a cada 15 min, com o arredondamento de meia hora, move a mensagem implícita exatamente ±0,25 h, então passa). O caminho "agora, agora" do chat ativo fica como estava (limitado pelo crédito da conversa);
+  - **escorregão** é uma leitura que nenhum relógio honesto explica, nem com o arredondamento, comparada com a **última leitura boa** (não só com a anterior: um erro isolado custa um escorregão, não dois): a última mensagem voltando no tempo mais de meia hora, uma mensagem que aquela leitura já deveria ter visto, ou o mesmo valor acima de 0,25 h travado por 30 min. A taxa é uma média móvel de cerca de um dia de leituras (peso 1/96 cada), **com histerese**: acima de **12 %** o Kin deixa de ser acreditado (nenhuma mensagem vinda das respostas dele, nem o chat ativo, mas elas continuam contando como leituras: a ausência desde o último contato acreditado segue conhecida e esfria); volta a ser acreditado só abaixo de **8 %**. Um Kin novo começa em 5 % (acreditado).
+  - Medido (30 dias, o parceiro conversando 1 h por dia com mensagens a cada 10 min, leituras a cada 15 min, salvas e relidas a cada execução): um Kin honesto que erra ±0,5 h em 1 % das respostas chega no máximo a 5,7 %; em 3 %, a 8,2%. Nunca deixa de ser acreditado, nunca esfria, a nota nunca sai. O ruído barato depois do primeiro dia nunca desce de 9,8 % (aleatório 0–1 h; média 20 %), 19,8 % (aleatório 0–2 h), 17,4 % ("1, 1, 0, 0") e 33 % (1 / 0 alternado): fica 100 % do tempo não acreditado.
+  - Medido (testes, sementes 1, 7 e 42, parceiro ausente de verdade): o Kin honesto esfria 9 de 10 dias e 29 de 30; aleatório 0–2 h, "1, 1, 0, 0" e 1 / 0 alternado, os mesmos 9 e 29; aleatório 0–1 h, 8 e 28; honesto e depois aleatório, 7–8 e 27–28 (o começo, até a média passar de 12 %, ainda deixa o ruído segurar o contato). Sem calor.
+  - **Limite que sobra:** um Kin que erra de forma *coerente* (inventa uma conversa inteira com idades que batem a cada leitura) não é detectável sem ler o chat, o que o app não pode; o calor continua limitado pelo teto diário de 10 e pelo teto da ausência. E o preço da proteção: com um Kin que escorrega muito (a média passa de 12 %), uma conversa real não é reconhecida e o vínculo esfria como numa ausência, até a média voltar abaixo de 8 %.
+- **Sem mensagem nova:** uma mensagem que cai até meia hora depois da última conhecida, ou antes da leitura anterior (que a teria visto), é "nada novo": a leitura confirma que a ausência continua (é por isso que respostas subestimadas não atrapalham).
+- **Candidata:** uma mensagem mais nova que a conhecida e depois da leitura anterior. Ela só vira mensagem (zera a ausência, aquece) quando ela e as **duas leituras seguintes** colocam a mensagem no mesmo horário (cada uma a ±0,25 h da anterior), ou na hora quando duas leituras seguidas dizem "agora" (≤ 0,25 h: chat ativo). Uma candidata que uma leitura seguinte não acompanha é descartada. Enquanto há candidata, a nota `[relationships]` não sai (a pessoa pode ter voltado).
+- Medido (testes): o Kin respondendo a verdade por 5 dias de silêncio, a nota conta 2, 3, 4, 5 dias e o vínculo esfria nos dias certos; com ruído (respostas 0–30 % baixas e um "0" perdido em 2 % delas), o esfriamento e a nota seguem iguais ao caso sem ruído, a ausência não zera e nada aquece; uma resposta travada (1,5, 0 ou 3) nunca vira conversa sem fim nem deixa a pessoa "junto" por dias.
+- Só pra frente e idempotente: uma leitura não posterior à última absorvida não muda nada.
+- Ilegível ou ausente: contato desconhecido; o último conhecido fica.
+- **Mesma execução:** a leitura do mood entra no vínculo logo depois de lida e só então a nota `[relationships]` é decidida (as outras notas saem antes do mood, essa sai depois). Assim a nota nunca sai na execução em que a pessoa voltou; uma nota ainda viva não é renovada e some sozinha em até 3 h (plano B, sem lápide).
+- **Candidata segura a nota:** enquanto há uma mensagem candidata, nada novo sai e o registro da última nota fica como estava (nem apagado, nem contado). Confirmada a mensagem, o registro é esquecido; descartada, tudo segue. Medido: uma resposta "0,5" a cada duas não faz a nota sair mais nem contar mais que com um Kin honesto.
+- **Leitura manual mesclada** (outra execução salvou no mesmo cursor enquanto o mood era lido): a leitura de contato desta execução entra no vínculo salvo, e uma nota `[relationships]` que ela contou fica registrada com a contagem, pra próxima execução não repetir. Se o registro salvo já tem a mesma nota (outra leitura manual a contou), ela não é contada de novo.
+- **Meia-noite:** uma mensagem confirmada depois da virada mas datada antes dela devolve o esfriamento daquela virada se, com ela, a ausência não teria passado da carência. Assim o afeto é o mesmo seja qual for a fase das execuções em volta da meia-noite.
+- **Atraso de uma execução na tela:** os fatores da Solitude (o "Solid bond, together") são calculados no avanço do tempo, antes da leitura do mood daquela execução; então a linha da tela pode refletir a presença da leitura anterior por até uma execução (15 min). Não é calculado de novo de propósito (custaria uma segunda passada do motor por execução).
+- Um contato, uma leitura, um reparo ou um choque no futuro (arquivo danificado, relógio que pulou) não são acreditados: o contato vira desconhecido (nunca "agora", que aqueceria).
+- A primeira ativação não pergunta isso; o contato começa na primeira leitura do mood.
+
+### 8C.4 Ganchos da Fase 4 (portados e testados; a execução ainda não chama)
+
+- **Gesto** (`applyGesture`): afeto `base (small 1,5 · medium 3 · meaningful 6) × linguagem do amor (principal 1,6 · secundária 1,3) × vulnerável 1,4 × (1 − afeto/200)`, teto diário 10 (14 vulnerável); confiança +0,8, ou +2,5 × 1,4 quando o gesto acerta uma linguagem num momento vulnerável, ×0,6 num vínculo long_term/deep_history com confiança abaixo de 60, teto 4/dia, e nada enquanto houver mágoa não reparada. O modelo aplica o ×1,4 a qualquer gesto vulnerável (não só `acts_of_service`): mantido.
+- **Mágoa** (`applyHurt`): afeto −3 / −8 / −18 e confiança −4 / −14 / −32 (leve / moderada / grave), ×1,4 vulnerável. Queda ≥ 10 grava `unresolvedHurt` (resumo objetivo do leitor, severidade `2,5 × queda` entre 25 e 100). Gestos e mágoas só avançam o último contato (nunca o voltam), e o dia dos ganhos diários nunca anda pra trás.
+- **Gatilho de ciúme** (`applyHurt` com `kind: 'jealousy'`): a queda de confiança × o traço da ficha (**valores da spec**: secure 0,7, normal 1, jealous 1,4) × o ciúme do tipo (C4.2: crush 1,3, partner/married 1, friend/close_friend/family desligado = nada acontece, ex 0,5 só enquanto o afeto for ≥ 35, acquaintance 0,5, valor meu pra "baixo"). O traço vale **só** pra gatilhos de ciúme, não pra toda mágoa. Desvio do modelo da auditoria, que aplicava 0,85 / 1 / 1,25 a toda mágoa: escolhido porque Calidus pediu todos os campos da spec.
+- **Reparação** (`applyRepair`): no máximo uma a cada 24 h; marca reparada, mantém 55 % / 65 % / 80 % da severidade (forgiving / normal / holds-grudges) e devolve 4 / 3 / 1,5 de confiança. Por dia, a mágoa cai 18 / 12 / 7 reparada ou 5 / 3 / 1,5 sem reparo (ex: 5), e some abaixo de 15.
+- **Término** (`applyBreakup`): o alvo vira `ex`; fora de `new`, choque somático.
+- **Vulnerável** (`vulnerableNow`): infecção no pico ou gripe, cólica, menstruação atrasada ou gravidez **contada** (uma gravidez não contada nunca conta).
+
+### 8C.5 Efeitos nas necessidades
+
+- **Choque somático (regra 5):** queda de confiança ≥ 20 (ou término) num vínculo fora de `new`: por 60 h (2,5 dias), qualidade do sono ×0,85 na hora de deitar, Mental +0,30 no fator corporal, Fome ×0,7, Desejo ×0,5 (freio). Recarga de 14 dias. Hoje só os ganchos chegam lá. Aparece na lista de fatores como "After a hard blow".
+- **Conforto da Solitude:** vínculo sólido (afeto e confiança ≥ 60) e a pessoa presente (mensagem confirmada dela nos últimos 60 min), em conversa sem tensão e fora de grupo: dreno ×0,6 ("Solid bond, together"), nunca somado ao conforto íntimo que já existia.
+
+### 8C.6 A nota `[relationships]`
+
+`kin tell --key relationships --ttl 3` (plano B, a spec pedia 24 h): sai quando as palavras mudam e de novo 30 min antes de vencer enquanto valem; a renovação não conta em `tellsToday`. Segue `tellBody`; ordem body → health → cycle → physical → relationships. **Só fatos, nunca um sentimento ou o estado do vínculo** (nada de afeto, confiança, esfriar, abalado). Hoje só o calendário, quando a ausência passou da carência do tipo, houve leitura de contato nas últimas 2 h e não há mensagem candidata (8C.3); a pessoa é "the person", como em toda pergunta ao Kin (o app não sabe o nome dela):
+
+| Fato | Frase |
+|---|---|
+| 1 dia completo | `Haven't spoken with the person in over a day.` |
+| N ≥ 2 dias | `Haven't spoken with the person in N days.` |
+
+Exemplo: `[relationships] Haven't spoken with the person in 5 days.` Abaixo de 60, a mesma coisa (a Fase 4 acrescenta ali o resumo objetivo de uma mágoa não resolvida). Quando a pessoa volta a escrever, a nota some sozinha.
+
+### 8C.7 As seis regras cruzadas (seção 12.2 da spec mestra): situação
+
+| Regra | Situação |
+|---|---|
+| 1. Gravidez → Físico | Feito na 3c: gravidez contada e pós-parto congelam o físico (8B.2). |
+| 2. Saúde ↔ Físico | Feito na 3a/3c: `stiff` desligado doente e calado no pico; overtraining aumenta o risco de dor de cabeça e a imunidade ×1,4. |
+| 3. Medicação unificada | Gancho `takePainkiller(state, at)`: por 5 h, a parte Mental da dor de cabeça, da gripe e da cólica cai pela metade, juntas. Quem chama é a leitura da cena (Fase 4). Os sintomas da nota `[health]` não mudam. |
+| 4. Vulnerabilidade ×1,4 | Dentro de `applyGesture` / `applyHurt` (8C.4); a Fase 4 chama. |
+| 5. Choque somático | Feito (8C.5), alcançável pelos ganchos. |
+| 6. Silêncio e supressão | Num dia comum, `health`, `physical`, `relationships` (e `cycle` sem fase) ficam calados (testado pela execução). O `stiff` some no pico de qualquer condição e durante o choque (ruptura aguda). |
+
+### 8C.8 Tela
+
+No Status, em "Condition", a linha "The bond with you": `Partner, months. Affection 82, trust 80: solid.` (com "No message from you in N days.", "An unresolved hurt." e "Shaken by a recent blow." quando valem). Na ficha, a seção "The bond with you" com os seis campos.
+
+### 8C.9 Fica para depois
+
+- Fase 4: ler gestos, mágoas, reparações, ciúme e términos no chat e chamar os ganchos; outros alvos (outros Kins, pessoas da história) e o ciúme cruzado; o resumo da mágoa na nota.
+- Escolhas minhas onde a spec não dizia: as sementes, a regra de reseed, o teto da ausência, 4 pontos por hora de conversa, a conversa por horário das mensagens (60 min / 15 min), a confirmação por duas leituras (±0,5 h) e o "travado" (30 min; 3 h pra "agora"), as 24 h de frescor da leitura pra esfriar e as 2 h pra nota, a presença por mensagem confirmada nos últimos 60 min, o ciúme de acquaintance (0,5) e o limiar do ex (35), o vínculo como a menor das duas faixas, as frases, 5 h de analgésico só na parte Mental.
+
 ---
 
 ## 9. Motor de autonomia (agência simulada)
@@ -884,6 +999,7 @@ Format: minified JSON only, on one line; no code fence or comment.
 "intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.
 "about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.
 "cause": what it is about, in your own words, at most 10 words.
+"last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
 The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.
@@ -897,12 +1013,14 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 | `intensity` | De 1 a 10 | Na UI, 10 quadrados num tom neutro (o cinza do texto secundário), fora da escala vermelho-verde: sentimento não é bom ou ruim. A cor de destaque não serve, porque coincide com as faixas (coral = leve no tema warm, verde = bem no sage). |
 | `about` | Sobre o quê, em 6 opções | "the person" é só uma das seis opções, nunca o padrão. |
 | `cause` | O motivo, até 10 palavras | A voz do Kin no card. |
+| `last_from_person` | Horas desde a última mensagem da pessoa no chat visível (de 0,5 em 0,5), ou `"none"` | **Não é parte do mood** (Fase 3d): é o relógio de contato das relações (seção 8C). Fica em `contact` na entrada, nunca é mostrado como mood nem contado ao Kin. Mesma chamada, sem pedido extra. |
 
 ### 10.4 Leitura
 
 - Uma resposta em personagem recebe uma correção, uma vez, como no Clotheskin.
 - Uma resposta que copia o exemplo é rejeitada.
-- Mood fora da lista é convertido pro mais próximo (annoyed → irritated, nervous → anxious).
+- Mood fora da lista é convertido pro mais próximo (annoyed → irritated, nervous → anxious). Só chaves próprias da tabela: `constructor` não é um mood.
+- `last_from_person` (seção 8C.3): número ≥ 0 (ou texto só com dígitos) arredondado a 0,5; 48 h ou mais (o que o Kin vê do chat, `chat:read:2`) vale `"none"`, nunca uma mensagem; `"none"` em qualquer caixa; qualquer outra coisa, ou a chave ausente, é **contato desconhecido**: o mood continua valendo e o último contato conhecido fica como estava.
 
 ---
 
@@ -920,7 +1038,7 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 | Rotina social (baixa / média / alta) | Social, autonomia |
 | Personalidade (introvertido / neutro / extrovertido) | Social |
 | Libido (nenhuma / baixa / média / alta) | Desejo |
-| Relação com o usuário (amigo, parceiro, família, outro) | Atração (só pra parceiro) |
+| Vínculo com o usuário: tipo (acquaintance / friend / close_friend / crush / partner / married / ex / family; o antigo `relation` migra: friend → friend, partner → partner, family → family, other → acquaintance), desde quando, linguagem do amor principal e secundária, ciúme (secure / normal / jealous), perdão (forgiving / normal / holds-grudges) | Relações (seção 8C) |
 | Longe do usuário (fiel / aberta / solteiro) | Desejo fora da tela |
 | Imunidade (fraca / normal / forte) | Saúde |
 | Alergias | Saúde |

@@ -2,6 +2,17 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
+## 0.8.0 · 1 dez 2026 (Fase 3d: relações e as seis regras cruzadas)
+- Novo `src/core/relationships.js`, do modelo calibrado do Agente 3: um registro por pessoa (hoje só você; o LRU de 12 e `canonicalTargetId` ficam prontos pra Fase 4) com afeto e confiança de 0 a 100.
+- Ficha: tipo de relação (8 tipos; o `relation` antigo migra), desde quando, linguagem do amor principal e secundária, ciúme (0,7 / 1 / 1,4, como na spec, e por tipo) e ritmo de perdão.
+- Decisão de Calidus: o vínculo esfria na ausência, depois da carência do tipo (parceiro 36 h, amigo 5 dias, família 7 dias), e aquece conversando, só até o nível de antes da ausência. A confiança só muda na Fase 4. Contato desconhecido nunca esfria.
+- O contato vem de uma chave nova na mesma pergunta do mood (`last_from_person`), guardada à parte e nunca mostrada como humor. Uma mensagem só conta com três leituras coerentes, e um Kin que responde de forma incoerente deixa de ser acreditado (histerese 12 % / 8 %).
+- Nota `[relationships]` (TTL 3 h, plano B), só fatos: "Haven't spoken with the person in N days."
+- Ganchos prontos pra Fase 4: gestos (linguagem do amor, vulnerabilidade ×1,4), mágoa e reparação, término, choque somático (sono, Mental, Fome e Desejo por 60 h), analgésico unificado.
+- As seis regras cruzadas da seção 12.2: feitas ou com o gancho pronto; a nota de `stiff` também fica calada durante um choque.
+- Revisão independente em cinco passadas: respostas de 48 h ou mais e respostas repetidas viravam conversa falsa; a nota saía quando a pessoa voltava; uma conversa longa travava o relógio do contato; ruído barato impedia o esfriamento pra sempre; a trava de confiabilidade era rígida demais para um Kin honesto.
+- 406 testes.
+
 ## 0.7.0 · 30 nov 2026 (Fase 3c: físico e condicionamento)
 - Novo `src/core/physical.js`, do modelo calibrado do Agente 3: condicionamento (0–100, faixas sedentary/normal/active/athletic) e corpo em dois eixos (gordura e músculo) que mudam em semanas e puxam de volta ao tipo de corpo da ficha, com histerese entre os 7 tipos.
 - Ficha: estrutura óssea, tipo de corpo de partida e nível de atividade.

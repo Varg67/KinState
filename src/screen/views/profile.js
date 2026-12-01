@@ -6,6 +6,7 @@ import { CHOICES } from '../../core/state.js';
 import { formatClock } from '../../core/format.js';
 import { avatar, backButton, possessive, SHAPE_WORDS } from './common.js';
 
+const LOVE = { quality_time: 'Quality time', words: 'Words', acts_of_service: 'Acts of service', physical_touch: 'Touch', gifts: 'Gifts' };
 const WORDS = {
   socialRoutine: { low: 'Low', medium: 'Medium', high: 'High' },
   personality: { introvert: 'Introvert', neutral: 'Neutral', extrovert: 'Extrovert' },
@@ -23,7 +24,11 @@ const WORDS = {
   contraception: { none: 'None', pill: 'Pill', iud: 'IUD or implant' },
   fertility: { lower: 'Lower', usual: 'Usual', higher: 'Higher' },
   libido: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
-  relation: { friend: 'Friend', partner: 'Partner', family: 'Family', other: 'Other' },
+  relationshipType: { acquaintance: 'Acquaintance', friend: 'Friend', close_friend: 'Close friend', crush: 'Crush', partner: 'Partner', married: 'Married', ex: 'Ex', family: 'Family' },
+  loveLanguage: LOVE,
+  loveLanguage2: { none: 'None', ...LOVE },
+  jealousy: { secure: 'Secure', normal: 'Normal', jealous: 'Jealous' },
+  forgiveness: { forgiving: 'Forgiving', normal: 'Normal', 'holds-grudges': 'Holds grudges' },
   frame: { narrow: 'Narrow', medium: 'Medium', broad: 'Broad' },
   bodyShape: SHAPE_WORDS,
   activityLevel: { sedentary: 'Sedentary', normal: 'Normal', active: 'Active', athletic: 'Athletic' },
@@ -134,7 +139,16 @@ export function renderProfile(v, kin) {
 
         h('h2', { class: 'form-section' }, 'Desire and relationships'),
         choice(v, 'libido', 'Libido', 'None turns Desire off.'),
-        choice(v, 'relation', `${kin.name} is your…`),
+
+        h('h2', { class: 'form-section' }, 'The bond with you'),
+        choice(v, 'relationshipType', `${kin.name} is your…`, 'Changing this or the date starts the bond again from its usual level.'),
+        h('label', { class: 'label', for: 'f-relationshipSince' }, 'Together since'),
+        h('input', { id: 'f-relationshipSince', class: 'text-input', type: 'date', value: d.relationshipSince || '', 'data-key': 'f-relationshipSince', onChange: (ev) => v.store.setDraft({ relationshipSince: ev.target.value || null }) }),
+        h('p', { class: 'help' }, 'How long you have known each other. A long bond weathers a few quiet days; a new one cools faster.'),
+        choice(v, 'loveLanguage', 'Love language'),
+        choice(v, 'loveLanguage2', 'Second love language'),
+        choice(v, 'jealousy', 'Jealousy', 'How hard a breach of trust lands.'),
+        choice(v, 'forgiveness', 'Forgiveness', 'How fast a hurt fades after a real apology.'),
 
         h('button', { type: 'button', class: 'btn primary block block-gap', 'data-key': 'save-profile', onClick: () => v.store.saveProfile() }, 'Save profile'),
         v.S.savedAt ? h('p', { class: 'saved', 'data-testid': 'saved' }, icon('check', { size: 16 }), ` Saved at ${formatClock(v.S.savedAt, { timeZone: v.tz, now: v.now })}`) : null)),
