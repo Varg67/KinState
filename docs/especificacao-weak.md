@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 7 · 30 nov 2026** · o código é o KinState 0.6.0 (https://github.com/Varg67/KinState)
+**Versão 8 · 30 nov 2026** · o código é o KinState 0.7.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,24 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.6 O que mudou na versão 8 (KinState 0.7.0, Fase 3c: físico e condicionamento)
+
+Condicionamento, corpo que muda devagar e os estados de movimento, num passo diário depois da saúde e do ciclo. O detalhe está na seção 8B.
+
+| Mudança | Status |
+|---|---|
+| Ficha: estrutura óssea (`frame`), forma natural do corpo (`bodyShape`, o *set-point*) e nível de atividade (`activityLevel`, a semente do condicionamento) | Feito |
+| Estado persistido em `engine.physical`: adiposidade A, músculo M e condicionamento F (0–100), forma atual com histerese de ±2,5, faixa com histerese de 2 pontos | Feito |
+| Passo diário do modelo calibrado do Agente 3 (puxada de 0,022 / 0,018 ao *set-point*, ganho e perda de condicionamento, músculo por foco de força), com os limiares do próprio modelo (±1,2 / ±3,0) sobre o saldo do dia; ritmo de semanas, medido pelo motor | Feito |
+| Faixas de condicionamento em `rateOf` (Fome, Energia, Sede) e na lista de fatores; `fitnessMult` do balanço diário preenchido | Feito |
+| Imunidade ×0,8: uma fonte só, a faixa ativa/atlética (o antigo "treino nas últimas 72 h" da 3a sai) | Feito |
+| Rotina presumida pelo nível de atividade **da ficha** enquanto o chat não é lido (depois de um treino real, o Kin volta à faixa da ficha); o treino lido numa cena substitui o presumido do dia; o presumido não gasta nada no balanço; dia sem refeição = dia neutro pro corpo | Feito (decisão de Calidus) |
+| `stiff` (60 h sem se mexer; pausa doente ou grávida contada / pós-parto; o sedentário sai pra caminhar depois de 2 dias `stiff`) e `sore` (treino intenso de Kin sedentário/normal: 30 h a partir de 12 h depois) | Feito |
+| A gravidez contada e o pós-parto pausam o físico inteiro (A, M, F, faixa e forma; nem treino conta), como no modelo da auditoria (regra cruzada 1) | Feito |
+| Revisão independente: gravidez que subia F até 100; rotina que só subia; ritmo medido fora do motor; gasto presumido no balanço; faixa/forma danificadas viravam nota; treino de força inventado ao juntar o dia; `stiff` dito com dor de cabeça/alergia no pico; editar a ficha zerava o relógio do `stiff` | Corrigido |
+| Nota `[physical]` no plano B (`--ttl 4`), frases fixas; mudança de longo prazo dita por 24 h e depois some | Feito |
+| Linha "Fitness and body" no Status e a seção "Build and fitness" na ficha | Feito |
 
 ### 0.5 O que mudou na versão 7 (KinState 0.6.0, Fase 3b: ciclo e gravidez)
 
@@ -614,7 +632,7 @@ Em qualquer condição: Desejo ×0,3, sono ×0,8; nas infecções (`cold/flu/sto
 - **Progresso monotônico:** cada doença tem `progress` de 0 a 1, avançado a cada passo de 5 min: `progress += horas × recoverySpeed / baseHours`. Início `< 0,20`, pico `< 0,70`, recuperação até 1 (cura). O estágio sai do progresso, então nunca volta atrás.
 - **`recoverySpeed`:** ×1,3 com cuidado (dormindo, ou em descanso quieto com Sede ≥ 50); ×0,7 com abuso (≥ 0,8 unidade de álcool, Energia zerada, 20 h ou mais acordado, treino moderado/intenso nas últimas 3 h da doença); senão ×1,0. Abuso vence cuidado.
 - **Sorteio diário (infecções):** uma vez por virada de dia, dentro do `simulate()`: `pDiário = 0,016 × imunidade × min(3, estilo de vida) × (0,8 com rotina ativa)`. Imunidade: fraca ×1,5 na chance e ×1,25 na duração; normal ×1; forte ×0,6 e ×0,8. Mistura: resfriado 55 %, estômago 25 %, gripe 20 %. Resultado medido: ~4,4 episódios/ano (um a cada ~83 dias) na imunidade normal; no pior caso (fraca + dívida de sono + maus hábitos + overtraining), um a cada ~36 dias.
-- **Estilo de vida** (do dia que terminou, só com campos que o motor já guarda): dívida de sono = o sono principal da última noite (o da agenda da ficha; um desmaio de exaustão durante o dia ou um cochilo não contam) teve menos de 6 h (×2); maus hábitos = balanço do dia em superávit forte, ou déficit forte **com refeições registradas**, ou bebida pesada (pico ≥ 3,5 unidades ou ressaca nas últimas 24 h) (×1,5); overtraining = treino intenso começado com Energia < 25 nas últimas 72 h (×1,4); rotina ativa = treino moderado/intenso nas últimas 72 h (×0,8).
+- **Estilo de vida** (do dia que terminou, só com campos que o motor já guarda): dívida de sono = o sono principal da última noite (o da agenda da ficha; um desmaio de exaustão durante o dia ou um cochilo não contam) teve menos de 6 h (×2); maus hábitos = balanço do dia em superávit forte, ou déficit forte **com refeições registradas**, ou bebida pesada (pico ≥ 3,5 unidades ou ressaca nas últimas 24 h) (×1,5); overtraining = treino intenso começado com Energia < 25 nas últimas 72 h (×1,4); rotina ativa = a faixa de condicionamento ativa ou atlética (×0,8; desde a Fase 3c, seção 8B: um treino isolado não conta mais, pra o ×0,8 nunca entrar duas vezes).
 - **Sem sorteio** durante uma infecção (resfriado, gripe, estômago), nem por **14 a 21 dias** depois de curar resfriado, gripe ou estômago (`immuneUntil`). Dor de cabeça ou alergia não impedem o sorteio: uma infecção sorteada as substitui. O dia consome sempre os mesmos sorteios, na mesma ordem, seja qual for o estado.
 - **Dor de cabeça:** uma checagem por dia, no primeiro momento (acordado) em que houver um gatilho: desidratação (Sede < 30 há 3 h, com uma bebida vista nas últimas 24 h), o sono principal da última noite teve menos de 5 h, sobrecarga mental intensa (cena de esforço intenso, ou trabalho focado com Mental < 15 há 1 h) ou queda do café em curso. Chance 20 %, +25 % por gatilho a mais, ×1,4 com overtraining, teto 60 %. **Na prática, a dor de cabeça fica adormecida até a leitura em cena (Fase 4):** todo gatilho depende de algo que só o chat ou a primeira ativação informam (uma bebida vista, um café, uma cena de esforço, um treino, ou uma noite curta informada na primeira pergunta); com a agenda da ficha e sem leitura do chat, nenhum dispara.
 - **Alergia:** só com alergias na ficha; uma checagem por dia num horário sorteado entre 08:00 e 22:00, chance 3 % (uma crise a cada ~1 mês).
@@ -684,9 +702,97 @@ Só existe se a ficha disser que o Kin tem ciclo e der o início da última mens
 ### 8.6 Fica para depois
 
 - Fase 4 (leitura do chat): os eventos de intimidade com proteção, pílula esquecida, teste de gravidez; alívio da cólica por remédio, bolsa quente ou repouso (4–6 h).
-- 3c: a gravidez pausar o julgamento de peso do Físico (seção 12.2 da especificação de refinamento).
+- ~~3c: a gravidez pausar o julgamento de peso do Físico~~ (feito na Fase 3c, seção 8B: a partir da gravidez contada).
 - 3d: cuidado em atraso / gravidez pesando ×1,4 em Relações.
 - Escolhas minhas onde a especificação não dizia: a frase de cada fase, o pós-parto (efeitos e nota semanal), os efeitos do início da gravidez antes de contar (metade do 1º trimestre, da 5ª semana), o enjoo em metade das manhãs, exaustão como noite < 5 h ou treino em excesso, e a menstruação de privação na pílula.
+
+---
+
+## 8B. Físico e condicionamento
+
+Base: Subsistema 3 da especificação de refinamento (C3.1–C3.4), as regras cruzadas 1 e 2 da seção 12.2 e o modelo calibrado do Agente 3 (`docs/specs-and-audits/audit/agent3/test_subsystems.mjs`, `testSubsystem3Physical`). Código: `src/core/physical.js`, chamado na virada do dia dentro do `simulate()` (`src/core/engine.js`), depois da saúde e do ciclo. Testes: `tests/physical.test.js`.
+
+### 8B.1 A ficha e o estado
+
+- **Ficha:** `frame` (narrow / medium / broad, padrão medium), `bodyShape` (slender / lean / average / curvy_soft / athletic_muscular / stocky / plus_size, padrão average) e `activityLevel` (sedentary / normal / active / athletic, padrão normal).
+- **Estado** (`engine.physical` em `status.json`, escrito só pela execução): A (adiposidade), M (músculo) e F (condicionamento), de 0 a 100; a faixa de F e a forma atual (ambas com histerese); as sementes usadas; o relógio do movimento (`movedAt`); e as mudanças de longo prazo recentes (`trend`).
+- **Semente:** na primeira execução com o Kin, A e M no ponto da forma da ficha (slender 18/22, lean 24/58, athletic_muscular 32/82, average 46/40, stocky 60/74, curvy_soft 66/32, plus_size 85/30) e F pelo nível de atividade (sedentary 15, normal 40, active 66, athletic 92: o ponto de repouso da rotina presumida de cada faixa).
+- **Editar a ficha:** mudar a forma põe o corpo no ponto da forma nova (e a forma atual passa a ser ela); mudar o nível de atividade põe F na semente do nível e troca o plano presumido. Cada um recomeça sozinho: editar um mantém o outro. A estrutura óssea não recomeça nada. Recomeçar não mexe no relógio do `stiff` nem gera nota. A execução nunca grava `settings.json`.
+- Um estado ilegível volta à semente; um relógio de movimento, uma janela de dor muscular ou uma mudança datados no futuro não são acreditados. Uma faixa ou forma guardada que F, A e M não sustentam é lida de novo deles (com a mesma histerese), sem nota de mudança: quem mudou foi o arquivo, não o corpo. (A normalização de `state.js` não faz isso porque a tela também a usa e não carrega o modelo; quem faz é a execução, antes de passar o tempo.)
+
+### 8B.2 O passo diário (modelo do Agente 3)
+
+Uma vez por dia passado, na virada, para o dia que terminou:
+
+- **Sessão do dia:** o treino lido numa cena (`applyExercise`; o mais forte do dia, com o foco **dele**: um treino leve de força e uma corrida intensa fazem um dia intenso sem força; entre dois igualmente fortes, força se algum foi) **substitui** o presumido; sem treino lido, a rotina presumida (8B.3). Doente (uma infecção no fim do dia), nada é presumido.
+- **Saldo do dia:** `intake − demanda`, com demanda = 10 × apetite × o multiplicador de Fome da faixa + o gasto de um treino **real** (leve 0,8, moderado 1,6, intenso 2,6). Uma sessão presumida não gasta nada: ela não tem a fome extra que a acompanharia, e isso é "o dia fora da tela", que ainda não existe. O corpo classifica o saldo com os limiares **do próprio modelo** (≤ −3,0 → −2, ≤ −1,2 → −1, < 1,2 → 0, < 3,0 → +1, senão +2). O `lastBalanceStep` do motor continua nos seus ±1,5 / ±3,5 pra saúde (3a) e o ciclo (3b). **Dia sem refeição registrada conta como neutro** pro corpo, e um dia parcial (menos de 18 h acompanhadas) também: o corpo volta ao *set-point* em vez de todos virarem `slender`.
+- **Condicionamento:** ganho = min(4, base × (1 − 0,5 (F/100)²)), base caminhada 0,6 · leve 0,9 · moderado 2,0 · intenso 3,2; a caminhada só conta com F abaixo de 55 (mantém um condicionamento normal, não sustenta um atleta); perda 0,55 por dia acima de 20, 0,05 × (F − 15) abaixo (assenta perto de 15), 0,15 num dia doente.
+- **Adiposidade:** por degrau −2 −0,85 · −1 −0,40 · 0 0 (−0,18 com treino de força) · +1 +0,40 (+0,12 com força) · +2 +0,85 (+0,50 com força); depois a puxada `0,022 × (âncora − A)`.
+- **Músculo:** treino de força: leve 0,5 · moderado 1,3 · intenso 2,2, × nutrição (degrau −2 0,2 · −1 0,65 · 0 1 · +1/+2 1,2) × estrutura (narrow 0,9 · medium 1 · broad 1,15) × (1 − 0,45 (M/100)²); outro treino, só com M < 58: intenso 0,9, os outros 0,5, × (1 − M/62); depois a puxada `0,018 × (âncora − M)`.
+- **Forma:** classificada por (A, M) e trocada só quando nenhum ponto a ±2,5 em cada eixo ainda lê a forma antiga (sem pisca-pisca). **Faixa:** sedentary < 25 ≤ normal < 55 ≤ active < 80 ≤ athletic, trocada só quando F entra 2 pontos na faixa nova (escolha minha, pra as notas e os multiplicadores não piscarem; o modelo da auditoria não tem).
+- **Ritmo:** semanas. Medido **pelo motor** (`simulate` e a virada do dia, com refeições de saldo fixo e treinos lidos às 12 h), nos cenários da auditoria: saldo +3,5 sem treino → curvy_soft no dia 22 e plus_size no dia 101; força intensa 4×/semana em equilíbrio → lean no dia 34, athletic_muscular no 50, athletic até o dia 50; parado 90 dias depois → average de novo; saldo −3,4 → slender no dia 26; estrutura larga com superávit → stocky até o dia 86; nada muda em 2 dias. Os mesmos números do modelo da auditoria.
+- **Gravidez (regra cruzada 1):** com a gravidez **contada** ao Kin, e no pós-parto, o dia não faz nada no físico, como no modelo da auditoria: A, M, F, faixa e forma ficam como estão, nada é presumido, e nem um treino lido numa cena conta (senão um treino repetido subiria F sem perda até 100). Medido: 280 + 42 dias, cada nível de atividade, treinando dia sim dia não: F e faixa parados, nenhuma nota. Uma gravidez ainda não contada não muda nada aqui (como no ciclo: o Kin não pode perceber pela nota que concebeu).
+- **Saúde (regra cruzada 2):** doente, a perda de F cai pra 0,15/dia e nada é presumido; o overtraining já aumentava o risco de dor de cabeça (3a).
+
+### 8B.3 A rotina presumida (decisão de Calidus, até a Fase 4 ler os treinos do chat)
+
+Cada Kin mantém fora da tela a rotina do seu **nível de atividade da ficha** (spec C3.4), num plano fixo de 7 dias, girado por Kin (`fnv1a(kinId) mod 7`, pra os Kins não treinarem todos nos mesmos dias). Nenhum sorteio. O plano é o da ficha, não o da faixa de agora: depois de um período de treino real, o Kin destreina de volta à faixa da ficha (medido: de F 100, um Kin normal volta a normal em ~133 dias e um sedentário a sedentary em ~141). O plano de cada nível o mantém sozinho na própria faixa:
+
+| Faixa | Semana | F de repouso |
+|---|---|---|
+| sedentary | nada; uma caminhada quando já está `stiff` há 2 dias inteiros | ≈ 17 |
+| normal | caminhada todo dia | ≈ 40 |
+| active | moderado, caminhada, leve, descanso, moderado, caminhada, descanso | ≈ 66 |
+| athletic | intenso, leve, leve, descanso, leve, leve, descanso | ≈ 93 |
+
+- No modelo da auditoria, 3 treinos moderados por semana já levam a athletic; por isso o plano ativo é mais leve do que "3 moderados": ele é calibrado pra **manter**, não pra subir. A caminhada não existe na auditoria: é o movimento do dia a dia, valendo dois terços de um treino leve e só abaixo de F 55 (no plano ativo e no atlético ela só conta pro relógio do `stiff`).
+- O foco presumido é força quando a forma da ficha é athletic_muscular ou stocky; senão geral. Com isso o corpo de cada forma fica na própria forma (medido: 6 meses sem chat, cada faixa e cada forma ficam onde estão).
+- **A rotina presumida só mexe no físico** (condicionamento, corpo, `stiff`). Ela não gasta Energia nem Higiene, não entra no balanço do dia e não conta como treino pras regras de saúde: isso é "o dia fora da tela", que ainda não existe.
+- Um treino lido numa cena substitui a sessão presumida daquele dia (nunca soma as duas); num dia de descanso, soma.
+- **Sedentário "stiff há dias e livre" (spec C3.4):** quando, no fim de um dia, o Kin sedentário já está `stiff` há 2 dias inteiros (108 h desde o último movimento: 60 h + 48 h) e não está doente nem grávida contada / pós-parto, a rotina presumida daquele dia vira uma caminhada. Ela limpa o `stiff` e o relógio de 60 h recomeça. Sem chat, o ciclo é: ~60 h bem, ~2 a 2,5 dias `stiff`, caminhada, de novo (uma a cada 5 dias). Sem sorteio: depende só da hora do último movimento e do fim do dia, então cai nos mesmos dias seja como for que as execuções são cortadas. Um treino lido numa cena a substitui, como as outras. Medido: um ano assim, F fica perto de 17 (sedentary).
+
+### 8B.4 Efeitos nas necessidades
+
+| Faixa | Fome | Energia (acordado) | Sede | Imunidade |
+|---|---|---|---|---|
+| sedentary | ×0,9 | ×1,1 | — | — |
+| normal | — | — | — | — |
+| active | ×1,15 | ×0,9 | ×1,1 | ×0,8 |
+| athletic | ×1,3 | ×0,85 | ×1,2 | ×0,8 |
+
+Entram pela `rateOf` e aparecem na lista de fatores ("Fitness: active × 1.15"). A imunidade ×0,8 entra no sorteio diário da saúde como "rotina ativa": **uma fonte só**, a faixa. O sinal antigo da 3a (treino moderado/intenso nas últimas 72 h) saiu, pra o ×0,8 nunca ser aplicado duas vezes.
+
+### 8B.5 Estados curtos
+
+- **`stiff`:** mais de **60 h** (o meio de 48–72 h, sem sorteio) sem caminhada nem treino. A sessão presumida conta no fim do seu dia; um treino lido conta na sua hora e limpa na hora. Doente (infecção) ou grávida contada / pós-parto, fica desligado, e cada dia assim recomeça o relógio (sem bronca no dia em que sara). Durante qualquer condição no pico (também dor de cabeça e crise de alergia: regra 6 da seção 12.2) o `stiff` não é dito nem mostrado; aí o relógio não recomeça, e ele volta quando o pico passa. Na prática só um Kin sedentário sem leitura do chat fica `stiff`, e por no máximo ~2,5 dias: depois sai pra caminhar (8B.3).
+- **`sore`:** um treino **intenso** de um Kin na faixa sedentary ou normal deixa dor muscular de 12 h depois (o dia seguinte) até 42 h depois (30 h, dentro de 24–36 h). Nunca nas faixas active e athletic. Durante uma gravidez contada ou o pós-parto, um treino intenso real ainda deixa dor muscular (é um fato do corpo e não revela nada, a gravidez já foi contada), mas não muda o condicionamento nem o corpo.
+
+### 8B.6 A nota `[physical]`
+
+`kin tell --key physical --ttl 4` (plano B, sem lápide; a spec pedia 24 h): sai quando as palavras mudam e de novo 30 min antes de vencer enquanto valem; a renovação não conta em `tellsToday`. Segue `tellBody`; ordem body → health → cycle → physical. Num dia comum, nada (regra 6). Frases fixas, nesta ordem:
+
+| Fato | Frase |
+|---|---|
+| `sore` | `Sore muscles from a hard workout.` |
+| `stiff` | `Stiff from days without a walk or any exercise.` |
+| forma mais seca | `Clothes fit a bit looser than a few weeks ago.` |
+| forma mais cheia | `Clothes fit a bit tighter than a few weeks ago.` |
+| forma mais musculosa | `Noticeably more toned than a few weeks ago.` |
+| forma menos musculosa | `Noticeably less toned than a few weeks ago.` |
+| faixa acima | `Noticeably fitter than a few weeks ago.` |
+| faixa abaixo | `Noticeably less fit than a few weeks ago.` |
+
+Exemplo: `[physical] Sore muscles from a hard workout. Clothes fit a bit looser than a few weeks ago.` A direção da forma sai das âncoras: se o músculo muda mais que a gordura, "toned"; senão "looser/tighter". **Uma mudança de longo prazo é dita por 24 h** a partir da virada em que apareceu (com as renovações) e depois a nota some sozinha; ela não volta enquanto a forma ou a faixa não mudar de novo. Recomeçar pela ficha não gera nota.
+
+### 8B.7 Tela
+
+No Status, em "Condition", a linha "Fitness and body": `Fitness 66 of 100, active. Body: average.` (com "(natural: …)" quando a forma atual é outra que a da ficha, e "Sore muscles." / "Stiff from days without moving." quando valem). Na ficha, a seção "Build and fitness" com os três campos.
+
+### 8B.8 Fica para depois
+
+- Fase 4 (leitura do chat): treinos, caminhadas e refeições de verdade; aí a rotina presumida deixa de ser necessária ou passa a só completar dias sem leitura.
+- "O dia fora da tela": os treinos presumidos não gastam Energia nem Higiene.
+- Escolhas minhas onde a especificação não dizia: os planos semanais, o valor da caminhada e o seu teto em F 55, as 48 h de `stiff` antes da caminhada do sedentário, as sementes de F, a histerese da faixa, 60 h pro `stiff`, a janela de 12 h + 30 h do `sore`, o treino mais forte do dia como o do dia, a pausa só com gravidez contada, as frases e a janela de 24 h da mudança de longo prazo.
 
 ---
 
@@ -802,7 +908,9 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 | Campo | Usado em |
 |---|---|
 | Traços (Glutão, Sono leve, Neat...) | Multiplicadores das necessidades |
-| Constituição (slight / balanced / sturdy) | Corpo (sistema completo) |
+| Estrutura óssea (narrow / medium / broad) | Físico: ganho de músculo ×0,9 / ×1 / ×1,15 (seção 8B) |
+| Forma natural do corpo (slender / lean / average / curvy_soft / athletic_muscular / stocky / plus_size) | Físico: o *set-point* do corpo (seção 8B) |
+| Nível de atividade (sedentary / normal / active / athletic) | Físico: o condicionamento inicial e a rotina presumida (seção 8B) |
 | Idade (avança com o tempo real) | Corpo |
 | Agenda (horário de sono, trabalho ou estudo) | Energia, autonomia |
 | Hobbies | Diversão |

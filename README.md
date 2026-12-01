@@ -7,9 +7,9 @@ Kin's mood, read from the Kin and shown to you as a mirror, never told back to i
 Based on The Sims 4 and some of its mods, and built on the structure and look of
 [Clotheskin](https://github.com/Varg67/Clotheskin).
 
-**Status: weak (test) version, 0.6.0.** The screen and the run both work: the first activation (one JSON question),
+**Status: weak (test) version, 0.7.0.** The screen and the run both work: the first activation (one JSON question),
 the ten needs over real time (sleep on the profile's schedule, alcohol, caffeine, work hours), health that comes and
-goes day by day, a menstrual cycle that drifts and an opt-in pregnancy, the notes to the Kin and the mood. **Not yet:** reading what the Kin eats, drinks or does in the chat (the refill functions exist and are tested,
+goes day by day, a menstrual cycle that drifts and an opt-in pregnancy, fitness and a body that change over weeks, the notes to the Kin and the mood. **Not yet:** reading what the Kin eats, drinks or does in the chat (the refill functions exist and are tested,
 but the run does not call them yet, so the needs only go down); the Kin's day while you are away. The full design is in
 [`docs/especificacao-weak.md`](docs/especificacao-weak.md) (Portuguese), what changed in [`CHANGELOG.md`](CHANGELOG.md),
 and installing in Kindroid in [`COMO-INSTALAR.md`](COMO-INSTALAR.md).

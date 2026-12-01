@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.7.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -356,6 +356,7 @@ __def("src/core/state.js", function () {
 const { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampValue, stageOf, illnessDays, isCondition } = __req("src/core/needs.js");
 
 
+
 const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
 
 const CHOICES = {
@@ -375,6 +376,9 @@ const CHOICES = {
   contraception: ['none', 'pill', 'iud'],
   fertility: ['lower', 'usual', 'higher'],
   libido: ['none', 'low', 'medium', 'high'],
+  frame: ['narrow', 'medium', 'broad'],
+  bodyShape: ['slender', 'lean', 'average', 'curvy_soft', 'athletic_muscular', 'stocky', 'plus_size'],
+  activityLevel: ['sedentary', 'normal', 'active', 'athletic'],
   relation: ['friend', 'partner', 'family', 'other'],
 };
 
@@ -388,6 +392,7 @@ const PROFILE_DEFAULTS = {
   cycle: false, cycleLength: 28, lastPeriod: null,
   symptoms: 'moderate', periodLibido: 'drops', contraception: 'none', fertility: 'usual', pregnancyEnabled: false,
   libido: 'medium', relation: 'friend', bladderAccidents: false,
+  frame: 'medium', bodyShape: 'average', activityLevel: 'normal',
 };
 
 
@@ -648,6 +653,10 @@ function normalizeEngineBody(raw) {
     postWorkoutHungerUntil: isoOrNull(o.postWorkoutHungerUntil),
     lastNightSleepHours: o.lastNightSleepHours != null && Number.isFinite(Number(o.lastNightSleepHours)) && Number(o.lastNightSleepHours) >= 0 ? nonNeg(o.lastNightSleepHours, 48, 2) : null,
     overtrainedAt: isoOrNull(o.overtrainedAt),
+    dayExercise: isObj(o.dayExercise) && EXERCISE_INTENSITIES.indexOf(o.dayExercise.intensity) >= 0
+      ? { intensity: o.dayExercise.intensity, strength: o.dayExercise.strength === true } : null,
+    soreFrom: isoOrNull(o.soreFrom) && isoOrNull(o.soreUntil) ? o.soreFrom : null,
+    soreUntil: isoOrNull(o.soreFrom) && isoOrNull(o.soreUntil) ? o.soreUntil : null,
   };
 }
 
@@ -709,6 +718,44 @@ function birthPair(labor, until) {
   return Math.round((ms(until) - ms(labor)) / 864e5) === 42;
 }
 
+const SHAPES = CHOICES.bodyShape;
+const FIT_BANDS = CHOICES.activityLevel; // the fitness bands have the activity levels' names
+const TREND_DIRS = { shape: ['looser', 'tighter', 'toned', 'less_toned'], band: ['fitter', 'less_fit'] };
+const axis = (v) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Math.min(100, Math.max(0, Number(v))) * 1e6) / 1e6 : null);
+
+function normalizePhysical(raw) {
+  if (!isObj(raw)) return null;
+  const A = axis(raw.A);
+  const M = axis(raw.M);
+  const F = axis(raw.F);
+  if (A === null || M === null || F === null || SHAPES.indexOf(raw.seedShape) < 0 || FIT_BANDS.indexOf(raw.seedActivity) < 0) return null;
+  const t = isObj(raw.trend) ? raw.trend : {};
+  const trendOf = (k) => (isObj(t[k]) && TREND_DIRS[k].indexOf(t[k].dir) >= 0 && isoOrNull(t[k].at) ? { dir: t[k].dir, at: t[k].at } : null);
+  return {
+    A, M, F,
+    band: oneOf(raw.band, FIT_BANDS, F < 25 ? 'sedentary' : F < 55 ? 'normal' : F < 80 ? 'active' : 'athletic'),
+    shape: oneOf(raw.shape, SHAPES, raw.seedShape),
+    seedShape: raw.seedShape,
+    seedActivity: raw.seedActivity,
+    movedAt: isoOrNull(raw.movedAt),
+    trend: { shape: trendOf('shape'), band: trendOf('band') },
+  };
+}
+
+function normalizePhysicalEntry(raw) {
+  if (!isObj(raw) || FIT_BANDS.indexOf(raw.band) < 0) return null;
+  const dirs = [...TREND_DIRS.shape, ...TREND_DIRS.band];
+  return {
+    band: raw.band,
+    fitness: int(raw.fitness, 0, 100, 0),
+    shape: oneOf(raw.shape, SHAPES, 'average'),
+    setPoint: oneOf(raw.setPoint, SHAPES, 'average'),
+    stiff: raw.stiff === true,
+    sore: raw.sore === true,
+    trend: list(raw.trend).filter((d, i, arr) => dirs.indexOf(d) >= 0 && arr.indexOf(d) === i).slice(0, 2),
+  };
+}
+
 const FLOWS = ['heavy', 'light'];
 function normalizeCycleEntry(raw) {
   if (!isObj(raw) || !Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.phase)) return null;
@@ -749,6 +796,8 @@ function normalizeEngine(raw) {
     headacheDay: day(raw.headacheDay),
     allergyDay: day(raw.allergyDay),
     healthNote: /** @type {any} */ (note(raw.healthNote, 'key')),
+    physical: normalizePhysical(raw.physical),
+    physicalNote: /** @type {any} */ (note(raw.physicalNote, 'key')),
   };
 }
 
@@ -765,6 +814,7 @@ function normalizeEntry(raw) {
     needs,
     health: normalizeHealth(e.health),
     cycle: normalizeCycleEntry(e.cycle),
+    physical: normalizePhysicalEntry(e.physical),
     cycleHeld: isObj(e.cycleHeld) && ['pregnancy', 'postpartum'].indexOf(e.cycleHeld.kind) >= 0 ? { kind: e.cycleHeld.kind, told: e.cycleHeld.told === true } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),
@@ -783,7 +833,7 @@ function normalizeStatus(raw) {
   if (isObj(o.kins)) for (const [id, e] of Object.entries(o.kins)) if (id) kins[id] = normalizeEntry(e);
   return { v: 1, runVersion: typeof o.runVersion === 'string' ? o.runVersion : null, kins };
 }
-return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeCycleState, normalizeEntry, normalizeStatus };
+return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeCycleState, normalizePhysical, normalizeEntry, normalizeStatus };
 });
 
 __def("src/screen/announcer.js", function () {
@@ -1031,6 +1081,7 @@ const P = {
   mental: '<path d="M9.5 4.5a3.5 3.5 0 0 0-3.4 4.3A3.5 3.5 0 0 0 5 15a3.5 3.5 0 0 0 4.5 3.3V20h5v-1.7A3.5 3.5 0 0 0 19 15a3.5 3.5 0 0 0-1.1-6.2 3.5 3.5 0 0 0-3.4-4.3 3.2 3.2 0 0 0-5 0z"/><path d="M12 4.8v13.5"/>',
   desire: '<path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.5-5.4 3.6-8.3.5 1.8 1.6 2.9 2.7 3.2C11.8 6.6 13.3 4.6 15 3c.4 3.4 3.5 5.9 3.5 11.2 0 4-2.7 6.8-6.5 6.8z"/>',
   health: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z"/><path d="M12 17.5v-6"/>',
+  fitness: '<path d="M3 10v4M6 7.5v9M18 7.5v9M21 10v4"/><path d="M6 12h12"/>',
   cycle: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/><circle cx="12" cy="15" r="1.2"/>',
   mood: '<circle cx="12" cy="12" r="8.5"/><path d="M9 15h6"/><path d="M9 9.8v.1M15 9.8v.1"/>', // neutral: the screen never judges a feeling
   moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
@@ -1435,6 +1486,8 @@ function fact({ iconName, label, value, testid, top = false, extra = null }) {
       extra));
 }
 
+const SHAPE_WORDS = { slender: 'Slender', lean: 'Lean', average: 'Average', curvy_soft: 'Curvy / soft', athletic_muscular: 'Athletic / muscular', stocky: 'Stocky', plus_size: 'Plus size' };
+
 function backButton(v, focusAfter) {
   return h('button', { type: 'button', class: 'back', 'data-key': 'back', onClick: () => v.ui.go({ name: 'status' }, focusAfter) },
     icon('back', { size: 20 }), 'Status');
@@ -1449,7 +1502,7 @@ function renderProblem(v, kin, entry, busy) {
   return h('div', { class: 'banner error', role: 'alert', 'data-testid': 'banner' }, icon('alert', { size: 18 }), h('span', { class: 'banner-text' }, problem),
     h('button', { type: 'button', class: 'btn small', 'data-key': 'retry', onClick: () => v.store.update('read') }, 'Try again'));
 }
-return { avatar, squares, fact, backButton, possessive, renderProblem };
+return { avatar, squares, fact, SHAPE_WORDS, backButton, possessive, renderProblem };
 });
 
 __def("src/screen/views/kinList.js", function () {
@@ -1586,7 +1639,7 @@ const { h } = __req("src/screen/dom.js");
 const { icon } = __req("src/screen/icons.js");
 const { CHOICES } = __req("src/core/state.js");
 const { formatClock } = __req("src/core/format.js");
-const { avatar, backButton, possessive } = __req("src/screen/views/common.js");
+const { avatar, backButton, possessive, SHAPE_WORDS } = __req("src/screen/views/common.js");
 
 const WORDS = {
   socialRoutine: { low: 'Low', medium: 'Medium', high: 'High' },
@@ -1606,6 +1659,9 @@ const WORDS = {
   fertility: { lower: 'Lower', usual: 'Usual', higher: 'Higher' },
   libido: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
   relation: { friend: 'Friend', partner: 'Partner', family: 'Family', other: 'Other' },
+  frame: { narrow: 'Narrow', medium: 'Medium', broad: 'Broad' },
+  bodyShape: SHAPE_WORDS,
+  activityLevel: { sedentary: 'Sedentary', normal: 'Normal', active: 'Active', athletic: 'Athletic' },
 };
 
 function choice(v, key, legend, help) {
@@ -1693,6 +1749,11 @@ function renderProfile(v, kin) {
         h('label', { class: 'label', for: 'f-allergies' }, 'Allergies'),
         h('input', { id: 'f-allergies', class: 'text-input', type: 'text', value: d.allergies, maxlength: 80, 'data-key': 'f-allergies', onChange: (ev) => v.store.setDraft({ allergies: ev.target.value }) }),
 
+        h('h2', { class: 'form-section' }, 'Build and fitness'),
+        choice(v, 'frame', 'Frame', 'Bone structure. A broad frame builds muscle a little faster.'),
+        choice(v, 'bodyShape', 'Natural body shape', `Where ${possessive(kin.name)} body returns to. Eating and training move it slowly, over weeks; changing this starts the body again from here.`),
+        choice(v, 'activityLevel', 'Activity level', `Active and athletic keep training off screen. Changing this starts ${possessive(kin.name)} fitness again from here.`),
+
         h('h2', { class: 'form-section' }, 'Cycle'),
         checkRow(v, 'cycle', `${kin.name} has a menstrual cycle`),
         heldWarning(v, kin, 'dates'),
@@ -1744,7 +1805,7 @@ const { icon, spinner } = __req("src/screen/icons.js");
 const { NEEDS, bandOf, factOf, moodLine, CONDITIONS, STAGES, CYCLE_PHASES } = __req("src/core/needs.js");
 const { formatClock, formatRelative } = __req("src/core/format.js");
 const { CHECK_EVERY_MIN } = __req("src/core/constants.js");
-const { avatar, squares, fact, possessive, renderProblem } = __req("src/screen/views/common.js");
+const { avatar, squares, fact, possessive, renderProblem, SHAPE_WORDS } = __req("src/screen/views/common.js");
 const { renderKinList } = __req("src/screen/views/kinList.js");
 const { renderFirstActivation } = __req("src/screen/views/bootstrap.js");
 
@@ -1818,6 +1879,12 @@ function cycleLine(kin, c) {
   return p && !p.told ? `${line} Pregnant, week ${p.week}: not known to ${kin.name} yet.` : line;
 }
 
+function physicalLine(p) {
+  const shape = (s) => (SHAPE_WORDS[s] || 'Average').toLowerCase();
+  const body = p.shape === p.setPoint ? shape(p.shape) : `${shape(p.shape)} (natural: ${shape(p.setPoint)})`;
+  return `Fitness ${p.fitness} of 100, ${p.band}. Body: ${body}.${p.sore ? ' Sore muscles.' : ''}${p.stiff ? ' Stiff from days without moving.' : ''}`;
+}
+
 function renderCondition(kin, entry) {
   const rows = [];
   if (entry.health) {
@@ -1826,6 +1893,9 @@ function renderCondition(kin, entry) {
   }
   if (entry.cycle) {
     rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: cycleLine(kin, entry.cycle) }));
+  }
+  if (entry.physical) {
+    rows.push(fact({ iconName: 'fitness', label: 'Fitness and body', testid: 'physical', value: physicalLine(entry.physical) }));
   }
   return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
 }
@@ -1873,4 +1943,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.6.0
+// end of KinState screen 0.7.0

@@ -33,6 +33,9 @@ export function fact({ iconName, label, value, testid, top = false, extra = null
       extra));
 }
 
+/** The profile's body shapes, in the screen's words (profile and Status). */
+export const SHAPE_WORDS = { slender: 'Slender', lean: 'Lean', average: 'Average', curvy_soft: 'Curvy / soft', athletic_muscular: 'Athletic / muscular', stocky: 'Stocky', plus_size: 'Plus size' };
+
 /** "‹ Status": back to the main view, keyboard focus on what was opened. */
 export function backButton(v, focusAfter) {
   return h('button', { type: 'button', class: 'back', 'data-key': 'back', onClick: () => v.ui.go({ name: 'status' }, focusAfter) },

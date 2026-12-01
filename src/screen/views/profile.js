@@ -4,7 +4,7 @@ import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { CHOICES } from '../../core/state.js';
 import { formatClock } from '../../core/format.js';
-import { avatar, backButton, possessive } from './common.js';
+import { avatar, backButton, possessive, SHAPE_WORDS } from './common.js';
 
 const WORDS = {
   socialRoutine: { low: 'Low', medium: 'Medium', high: 'High' },
@@ -24,6 +24,9 @@ const WORDS = {
   fertility: { lower: 'Lower', usual: 'Usual', higher: 'Higher' },
   libido: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
   relation: { friend: 'Friend', partner: 'Partner', family: 'Family', other: 'Other' },
+  frame: { narrow: 'Narrow', medium: 'Medium', broad: 'Broad' },
+  bodyShape: SHAPE_WORDS,
+  activityLevel: { sedentary: 'Sedentary', normal: 'Normal', active: 'Active', athletic: 'Athletic' },
 };
 
 /** A row of pills that are radio buttons, in a fieldset with its legend. */
@@ -118,6 +121,11 @@ export function renderProfile(v, kin) {
         choice(v, 'immunity', 'Immunity', 'How often a cold or the flu comes, and for how long.'),
         h('label', { class: 'label', for: 'f-allergies' }, 'Allergies'),
         h('input', { id: 'f-allergies', class: 'text-input', type: 'text', value: d.allergies, maxlength: 80, 'data-key': 'f-allergies', onChange: (ev) => v.store.setDraft({ allergies: ev.target.value }) }),
+
+        h('h2', { class: 'form-section' }, 'Build and fitness'),
+        choice(v, 'frame', 'Frame', 'Bone structure. A broad frame builds muscle a little faster.'),
+        choice(v, 'bodyShape', 'Natural body shape', `Where ${possessive(kin.name)} body returns to. Eating and training move it slowly, over weeks; changing this starts the body again from here.`),
+        choice(v, 'activityLevel', 'Activity level', `Active and athletic keep training off screen. Changing this starts ${possessive(kin.name)} fitness again from here.`),
 
         h('h2', { class: 'form-section' }, 'Cycle'),
         checkRow(v, 'cycle', `${kin.name} has a menstrual cycle`),
