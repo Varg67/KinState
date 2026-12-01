@@ -32,8 +32,9 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {string|null} lastReadAt
  * @property {string|null} nextCheckAt
  * @property {string|null} inChatSince when the person came back to the chat (null: unknown, or away)
- * @property {{ lastAt: string|null, readAt: string|null, none: boolean }|null} contact the last contact reading (the
- *   mood's `last_from_person`): when the person last wrote, and when that was read; `none`: no message visible
+ * @property {{ lastAt: string|null, readAt: string|null, none: boolean, same?: boolean }|null} contact the last contact
+ *   reading (`last_from_person`): when the person last wrote, and when that was read; `none`: no message visible;
+ *   `same`: the chat's newest message had not changed since the read before (no new message is possible)
  * @property {RelationshipEntry|null} relationship the bond with the person, for the screen and the note
  * @property {Object<string, NeedState>} needs
  * @property {Health|null} health
@@ -146,6 +147,8 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {Relationships|null} relationships the bonds (relationships.js): the person's, and others' from Phase 4
  * @property {{ key: string, at: string }|null} relationshipsNote the last [relationships] note (its text) and when
  * @property {string|null} painkillerUntil a painkiller taken in a scene eases headache, flu and cramps until then
+ * @property {import('./scene.js').Scene|null} scene the scene read's cadence (when the Kin was last read, the next read)
+ * @property {string|null} lastTurnHash the newest chat message's fingerprint at the last read (8 hex; never its words)
  */
 /**
  * @typedef {{ summary: string, severity: number, repaired: boolean, lastRepairAt: string|null }} Hurt
@@ -241,7 +244,7 @@ export const PROFILE_DEFAULTS = {
 
 /**
  * settings.json, as the screen writes it.
- * @typedef {{ v: 1, kinId: string|null, theme: string, tz: string, tellBody: boolean, profiles: Object<string, Profile> }} Settings
+ * @typedef {{ v: 1, kinId: string|null, theme: string, tz: string, tellBody: boolean, scenePaused: boolean, profiles: Object<string, Profile> }} Settings
  */
 
 // ------------------------------------------------------------ small readers: anything unexpected becomes the default
@@ -324,6 +327,7 @@ export function normalizeSettings(raw) {
     theme: THEMES[o.theme] ? o.theme : 'warm',
     tz: typeof o.tz === 'string' && o.tz ? o.tz : 'UTC',
     tellBody: o.tellBody !== false,
+    scenePaused: o.scenePaused === true,
     profiles,
   };
 }
@@ -703,6 +707,8 @@ function normalizeTarget(id, raw) {
     goodReading: isObj(raw.goodReading) && isoOrNull(raw.goodReading.at) && isoOrNull(raw.goodReading.readAt) ? { at: raw.goodReading.at, readAt: raw.goodReading.readAt } : null,
     noise: raw.noise == null || raw.noise === '' || !Number.isFinite(Number(raw.noise)) ? null : Math.min(1, Math.max(0, Number(raw.noise))),
     talk: isObj(raw.talk) ? { creditH: nonNeg(raw.talk.creditH, 2, 4), stopped: raw.talk.stopped === true } : null,
+    hashDoubt: int(raw.hashDoubt, 0, 4, 0),
+    hashConflictAt: isoOrNull(raw.hashConflictAt),
     lastCool: isObj(raw.lastCool) && isoOrNull(raw.lastCool.at) ? { at: raw.lastCool.at, amount: nonNeg(raw.lastCool.amount, 10, 4), ceilingSet: raw.lastCool.ceilingSet === true } : null,
     unresolvedHurt: sev !== null && sev >= 15 ? { summary: oneLine(h.summary, 60), severity: sev, repaired: h.repaired === true, lastRepairAt: isoOrNull(h.lastRepairAt) } : null,
   };
@@ -742,10 +748,29 @@ function normalizeRelationshipEntry(raw) {
   };
 }
 
-/** The last contact reading, or null. */
+/** The last contact reading, or null. `same`: the chat's newest message was unchanged since the read before. */
 function normalizeContact(raw) {
   if (!isObj(raw) || !isoOrNull(raw.readAt)) return null;
-  return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true };
+  return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true, same: raw.same === true };
+}
+
+/** The scene read's cadence (scene.js), or null. Times ahead of the clock are healed by the run (saneScene). */
+function normalizeScene(raw) {
+  if (!isObj(raw)) return null;
+  return {
+    lastReadAt: isoOrNull(raw.lastReadAt),
+    nextReadAt: isoOrNull(raw.nextReadAt),
+    idleSteps: int(raw.idleSteps, 0, 3, 0),
+    mode: oneOf(raw.mode, ['active', 'idle', 'asleep', 'paused'], 'active'),
+    readsToday: int(raw.readsToday, 0, 9999, 0),
+    readsDay: day(raw.readsDay),
+    ring: list(raw.ring).filter((h) => typeof h === 'string' && /^[0-9a-f]{8}$/.test(h)).slice(0, 3),
+    driftRun: int(raw.driftRun, 0, 8, 0),
+    contactRun: int(raw.contactRun, 0, 1e6, 0),
+    liveRun: int(raw.liveRun, 0, 1e6, 0),
+    badRun: int(raw.badRun, 0, 1e6, 0),
+    owed: ['body', 'relationships'].filter((k) => list(raw.owed).indexOf(k) >= 0),
+  };
 }
 
 /** @returns {Engine|null} */
@@ -780,6 +805,8 @@ function normalizeEngine(raw) {
     relationships: normalizeRelationships(raw.relationships),
     relationshipsNote: /** @type {any} */ (note(raw.relationshipsNote, 'key')),
     painkillerUntil: isoOrNull(raw.painkillerUntil),
+    scene: normalizeScene(raw.scene),
+    lastTurnHash: typeof raw.lastTurnHash === 'string' && /^[0-9a-f]{8}$/.test(raw.lastTurnHash) ? raw.lastTurnHash : null,
   };
 }
 

@@ -1,6 +1,6 @@
 // What KinState asks the Kin, in English whatever language the chat is in. The run sends them with `kin ask`
 // (the question never shows in the chat); the screen shows the first-activation question so the person can see what
-// was asked. Only text here: reading the answers is in bootstrap.js and mood.js.
+// was asked. Only text here: reading the answers is in bootstrap.js, mood.js and scene.js.
 
 /** kin ask accepts at most 8,000 characters (Workshop guide). Every question here is far below that. */
 export const KIN_ASK_LIMIT = 8000;
@@ -111,27 +111,40 @@ export function buildBootstrapQuestion({ name = 'the character', keys = BOOTSTRA
 /** The whole question with all options, as the screen shows it under "See the question". */
 export const BOOTSTRAP_QUESTION = buildBootstrapQuestion();
 
-// ------------------------------------------------------------ the mood (a mirror: shown to the person, never told back)
+// ------------------------------------------------------------ Template 2: the periodic scene read (Phase 4a)
+// One kin ask, when a read is due (scene.js): the mood (a mirror: shown to the person, never told back), when the
+// person last wrote (relationships.js), and the newest message's fingerprint (`last_msg`: hashed at once by the run,
+// its words never kept). Built from parts so Phase 4b can add its `events` key at the marked place.
 
-/** The mood reading. {{name}} is the Kin's name. */
-export const MOOD_QUESTION = `[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
-English only: every key and value in English, whatever language the chat is in.
-Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat.
+const SCENE_HEAD = `[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
+English only: every key and value in English, whatever language the chat is in (except "tail", copied as written).
+Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat, and where the chat stands.
 Your mood can be about anything in your life: yourself, your body, someone else, something that happened, or nothing in particular. It does not have to be about the person. Be honest: a quiet or negative mood is a correct answer; never make it more cheerful than it is.
-Format: minified JSON only, on one line; no code fence or comment.
-"mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.
-"intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.
-"about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.
-"cause": what it is about, in your own words, at most 10 words.
-"last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
-The example shows the format only; never copy its values.
+Format: minified JSON only, on one line; no code fence or comment.`;
+
+const SCENE_KEYS = [
+  '"mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.',
+  '"intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.',
+  '"about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.',
+  '"cause": what it is about, in your own words, at most 10 words.',
+  '"last_from_person": hours since the person\'s last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.',
+  '"last_msg": the newest message in the chat, whoever wrote it: {"by": "person" or "kin" (you), "tail": its last 6 words, copied exactly as written}.',
+];
+
+/** Phase 4b: the "events" key (what happened since the last read) goes here, with its lines. Empty in 4a. */
+const SCENE_EVENT_KEYS = [];
+
+const SCENE_TAIL = `The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
 
-/** The Kin's name for a question: one line, at most 60 characters ("$&" in a name is not a replacement pattern). */
-export function buildMoodQuestion(name) {
+/** Template 2 v1, the scene read. {{name}} is the Kin's name. */
+export const SCENE_QUESTION = [SCENE_HEAD, ...SCENE_KEYS, ...SCENE_EVENT_KEYS, SCENE_TAIL].join('\n');
+
+/** Template 2 for a Kin: its name on one line, at most 60 characters ("$&" in a name is not a replacement pattern). */
+export function buildSceneQuestion(name) {
   const who = cleanWho(name);
-  return MOOD_QUESTION.replace(/\{\{name\}\}/g, () => who);
+  return SCENE_QUESTION.replace(/\{\{name\}\}/g, () => who);
 }
 
 // ------------------------------------------------------------ asked once more, in the same run
@@ -144,8 +157,8 @@ export function buildCorrection(question) {
 }
 
 /**
- * Which question a prompt is: 'bootstrap', 'again' (missing keys asked again) or 'mood'; a correction keeps the
- * question it repeats. For stand-ins of the Kin (the dev harness and the tests).
+ * Which question a prompt is: 'bootstrap', 'again' (missing keys asked again) or 'mood' (Template 2, the scene read);
+ * a correction keeps the question it repeats. For stand-ins of the Kin (the dev harness and the tests).
  */
 export function promptKind(prompt) {
   if (prompt.includes(AGAIN_MARKER)) return 'again';

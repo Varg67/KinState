@@ -46,7 +46,13 @@
         <textarea id="a-bootstrap" rows="8" spellcheck="false"></textarea>
         <label for="a-again">Answer to the lines asked again</label>
         <textarea id="a-again" rows="2" spellcheck="false"></textarea>
-        <label for="a-mood">Answer to the mood question</label>
+        <label for="chat">In the chat, the person</label>
+        <select id="chat">
+          <option value="chatting">is chatting (a new message at every read)</option>
+          <option value="quiet">went quiet (the last message stays, last_from_person grows)</option>
+          <option value="written">as written below</option>
+        </select>
+        <label for="a-mood">Answer to the scene read (Template 2; its last_msg and last_from_person follow the chat above unless "as written")</label>
         <textarea id="a-mood" rows="2" spellcheck="false"></textarea>
         <button type="button" id="reload" class="quiet">Reload the screen</button>
       </fieldset>

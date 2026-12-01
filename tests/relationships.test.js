@@ -7,7 +7,7 @@ import {
   durationOn, seedValues, relationshipEntry, vulnerableNow, loveMult, bandOf,
 } from '../src/core/relationships.js';
 import { readMood, readContact, contactAt } from '../src/core/mood.js';
-import { MOOD_QUESTION } from '../src/core/prompts.js';
+import { SCENE_QUESTION } from '../src/core/prompts.js';
 import { rateOf, mentalBodyFactor, bedtimeQuality, simulate, nextChanges, takePainkiller } from '../src/core/engine.js';
 import { normalizeProfile, normalizeEntry, normalizeRelationships } from '../src/core/state.js';
 import { relationshipsNote, relationshipsText, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS, healthNote, physicalNote, cycleNote, bodyNote } from '../src/core/notes.js';
@@ -235,7 +235,7 @@ test('relationships (review HIGH-1): answers past 48 h are "none", so the note k
 
 test('relationships (review HIGH-2): a stuck answer (the example echoed, or 0 forever) is never an endless conversation', () => {
   const p = profile({ relationshipType: 'partner' });
-  assert.doesNotMatch(MOOD_QUESTION.split('Example:')[1], /last_from_person/, 'the example has no value to echo');
+  assert.doesNotMatch(SCENE_QUESTION.split('Example:')[1], /last_from_person/, 'the example has no value to echo');
   for (const stuck of [1.5, 0, 3]) {
     const { rel, maxGain } = readings(p, 5, () => stuck);
     const last = Date.parse(rel.targets.user.lastContactAt);
@@ -323,13 +323,14 @@ test('mood: last_from_person is read robustly, kept apart from the mood, and unk
   assert.equal(contactAt(null, at), null);
 });
 
-test('mood: the question asks last_from_person and is the one in the spec (section 10.2), word for word', async () => {
+test('Template 2 (the scene read): asks last_from_person and last_msg, and is the one in the spec (section 10.2), word for word', async () => {
   const { readFileSync } = await import('node:fs');
   const spec = readFileSync(new URL('../docs/especificacao-weak.md', import.meta.url), 'utf8');
   const block = spec.split('### 10.2 Template')[1].split('```')[1].trim();
-  assert.equal(MOOD_QUESTION, block);
-  assert.match(MOOD_QUESTION, /"last_from_person"/);
-  assert.ok(MOOD_QUESTION.length < 8000);
+  assert.equal(SCENE_QUESTION, block);
+  assert.match(SCENE_QUESTION, /"last_from_person"/);
+  assert.match(SCENE_QUESTION, /"last_msg"/);
+  assert.ok(SCENE_QUESTION.length < 8000);
 });
 
 test('relationships: gestures by love language and vulnerability, the daily caps, and no trust while a hurt is unrepaired', () => {
@@ -707,7 +708,9 @@ test('relationships through the runs: contact is read with the mood; past the gr
   quietFrom.at = fake.clock().getTime();
   const rel = [];
   let renewals = 0;
-  for (let i = 0; i < 48; i += 1) {
+  // 84 h: past 72 h, the starts 90 min apart (Phase 4a: asleep, a light check every 2 h and the same note renewed
+  // between them, so the note's renewals keep going at night too).
+  for (let i = 0; i < 56; i += 1) {
     const before = fake.entry();
     fake.advance(90);
     fake.calls.length = 0;
@@ -737,10 +740,17 @@ test('relationships through the runs: contact is read with the mood; past the gr
   const cooled = fake.entry().engine.relationships.targets.user.affection;
   const live = fake.entry().engine.relationshipsNote;
   assert.ok(live, 'a note is live');
-  fake.answers.mood = [mood({ last_from_person: 0 })];
+  // The person chats: the newest message changes at every read (Phase 4a: the reads come every 15 min again).
+  let sent = 0;
+  fake.answers.mood = [() => mood({ last_from_person: 0, last_msg: { by: 'person', tail: `message number ${(sent += 1)}` } })];
   fake.at(new Date(Date.parse(live.at) + 2.6 * H).toISOString()); // past its renewal time
+  // A read due at this start (asleep or not): without one, the same note would be renewed (re-review NEW-2).
+  const due = fake.status();
+  due.kins.k1.engine.scene = { ...due.kins.k1.engine.scene, mode: 'active', nextReadAt: null };
+  fake.files.set('status.json', JSON.stringify(due));
   fake.calls.length = 0;
   await run({ trigger: 'schedule' });
+  assert.deepEqual(fake.asks(), ['mood'], 'this start read the chat');
   assert.equal(fake.tells().filter((c) => c[2].key === 'relationships').length, 0, 'not renewed when the reading shows a message');
   assert.deepEqual(fake.entry().engine.relationshipsNote, live, 'a candidate message holds: the record stays as it was');
   for (let i = 0; i < 3; i += 1) { fake.advance(15); fake.calls.length = 0; await run({ trigger: 'schedule' }); assert.equal(fake.tells().filter((c) => c[2].key === 'relationships').length, 0); }
@@ -882,20 +892,27 @@ test('relationships through the runs (re-review NEW-2): a stray "0.5" every othe
     }];
     const tells = [];
     let counted = 0;
+    let renewals = 0;
     for (let k = 0; k < 64; k += 1) {
       const before = fake.entry();
       fake.advance(90);
       fake.calls.length = 0;
       await run({ trigger: 'schedule' });
       const after = fake.entry();
-      for (const c of fake.tells().filter((x) => x[2].key === 'relationships')) tells.push(c[1]);
+      for (const c of fake.tells().filter((x) => x[2].key === 'relationships')) {
+        tells.push(c[1]);
+        if (before.engine.relationshipsNote && before.engine.relationshipsNote.key === c[1]) renewals += 1;
+      }
       if (before.engine.day === after.engine.day) counted += after.tellsToday - before.tellsToday - fake.tells().filter((x) => x[2].key !== 'relationships').length;
     }
-    return { tells, counted, distinct: new Set(tells).size };
+    return { tells, counted, renewals, distinct: new Set(tells).size };
   };
   const honest = await count(false);
   const noisy = await count(true);
-  assert.ok(noisy.tells.length <= honest.tells.length, `noisy ${noisy.tells.length} vs honest ${honest.tells.length}`);
+  // Phase 4a: a stray "0.5" read just before the Kin falls asleep keeps the chat "live" for one more read (then the
+  // light checks), which can move a renewal of the same note one start earlier: one tell more at most, never a new note.
+  assert.ok(noisy.tells.length <= honest.tells.length + 1, `noisy ${noisy.tells.length} vs honest ${honest.tells.length}`);
+  assert.ok(noisy.tells.length - noisy.renewals <= honest.tells.length - honest.renewals, 'no more new notes than honest: any extra tell is a same-note renewal');
   assert.ok(noisy.distinct <= honest.distinct);
   assert.ok(noisy.counted <= honest.counted, `counted: noisy ${noisy.counted} vs honest ${honest.counted}`);
 });
@@ -936,8 +953,21 @@ test('relationships through the runs (re-review NEW-3): a manual read merged aft
   assert.equal(e.engine.relationships.targets.user.contactReadAt, e.contact.readAt, 'its contact reading is taken in');
   fake.calls.length = 0;
   fake.advance(15);
-  await run({ trigger: 'schedule' });
+  // Phase 4a: the next read (Update status: it always reads, even with the Kin asleep), where the note could go again.
+  await run({ trigger: 'action', action: 'update_status', input: { kin: 'k1', op: 'read' } });
+  assert.deepEqual(fake.asks(), ['mood'], 'the next run read');
   assert.equal(fake.tells().filter((c) => c[2].key === 'relationships').length, 0, 'not re-told at the next run');
+  // And at a scheduled run that reads (the read made due at once, whether the Kin is awake or asleep).
+  const due = fake.status();
+  due.kins.k1.engine.scene = { ...due.kins.k1.engine.scene, mode: 'active', nextReadAt: null };
+  fake.files.set('status.json', JSON.stringify(due));
+  fake.calls.length = 0;
+  fake.advance(15);
+  const beforeNote = fake.entry().engine.relationshipsNote;
+  await run({ trigger: 'schedule' });
+  assert.deepEqual(fake.asks(), ['mood'], 'the scheduled run read');
+  // (This start falls past midnight, where the note's own text may change to the next day: that is a new note.)
+  assert.equal(fake.tells().filter((c) => c[2].key === 'relationships' && c[1] === beforeNote.key).length, 0, 'not re-told at a scheduled run either');
 });
 
 /**

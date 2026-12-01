@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BOOTSTRAP_KEYS, BOOTSTRAP_QUESTION, buildBootstrapQuestion, buildCorrection, promptKind, buildMoodQuestion } from '../src/core/prompts.js';
+import { BOOTSTRAP_KEYS, BOOTSTRAP_QUESTION, buildBootstrapQuestion, buildCorrection, promptKind, buildSceneQuestion } from '../src/core/prompts.js';
 import { readBootstrap, readAnswer, parseHours, startingValues } from '../src/core/bootstrap.js';
 import { parseJsonObject } from '../src/core/json.js';
 import { bootstrapRecord } from '../src/core/tracker.js';
@@ -28,7 +28,7 @@ test('Template 1 JSON v2 matches the audited 3,744-character specification and p
   assert.equal(promptKind(BOOTSTRAP_QUESTION), 'bootstrap');
   assert.equal(promptKind(again), 'again');
   assert.equal(promptKind(buildCorrection(BOOTSTRAP_QUESTION)), 'bootstrap');
-  assert.equal(promptKind(buildMoodQuestion('Bianca')), 'mood');
+  assert.equal(promptKind(buildSceneQuestion('Bianca')), 'mood');
   assert.match(buildCorrection(BOOTSTRAP_QUESTION), /not the JSON asked for/);
 });
 

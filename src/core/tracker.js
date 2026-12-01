@@ -38,7 +38,7 @@ export function emptyEngine() {
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null, cycleState: null,
     immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
     physical: null, dayExercise: null, soreFrom: null, soreUntil: null, physicalNote: null,
-    relationships: null, relationshipsNote: null, painkillerUntil: null,
+    relationships: null, relationshipsNote: null, painkillerUntil: null, scene: null, lastTurnHash: null,
   };
 }
 
@@ -208,6 +208,7 @@ function saneRelationships(engine, now) {
     if (x.reading && future(x.reading.chainFrom)) x.reading = null;
     if (x.goodReading && (future(x.goodReading.at) || future(x.goodReading.readAt))) x.goodReading = null;
     if (x.lastCool && future(x.lastCool.at)) x.lastCool = null;
+    if (future(x.hashConflictAt)) x.hashConflictAt = null;
     if (future(x.seededAt)) x.seededAt = iso;
     if (future(x.seenAt)) x.seenAt = iso;
     if (x.gainDay && x.gainDay > dayKey(now, 'UTC') && daysBetween(dayKey(now, 'UTC'), x.gainDay) > 1) { x.gainDay = null; x.affectionGain = 0; x.trustGain = 0; }

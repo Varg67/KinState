@@ -25,6 +25,7 @@ export function renderStatus(v, kin) {
         renderMood(v, kin, entry),
         renderUpdate(v, entry, busy),
         renderProblem(v, kin, entry, busy),
+        renderReading(v, kin, entry),
         renderTelling(v, kin, entry))),
     h('button', { type: 'button', class: 'link-card', 'data-key': 'open-profile', onClick: () => v.ui.go({ name: 'profile' }, 'back') },
       h('span', {}, `${possessive(kin.name)} profile`), h('span', { class: 'chev' }, icon('chevron', { size: 18 }))),
@@ -147,6 +148,19 @@ function renderUpdate(v, entry, busy) {
       entry.lastReadAt ? [h('time', { datetime: entry.lastReadAt }, t(entry.lastReadAt)), ' · ', h('span', { class: 'rel', 'data-iso': entry.lastReadAt }, formatRelative(entry.lastReadAt, v.now))] : 'never',
       entry.nextCheckAt ? [' · next check ', h('time', { datetime: entry.nextCheckAt }, t(entry.nextCheckAt))] : null),
   ];
+}
+
+/** Reading the chat (Phase 4a): Running or Paused by the person, and how many reads today (each one costs credits). */
+function renderReading(v, kin, entry) {
+  const paused = v.S.settings.scenePaused;
+  const sc = entry.engine && entry.engine.scene;
+  const n = sc ? sc.readsToday : 0;
+  return h('div', { class: 'box', role: 'group', 'aria-labelledby': 'reading-title' },
+    h('div', { class: 'box-head' }, h('span', { id: 'reading-title' }, 'Reading the chat'), h('span', { class: `state${paused ? '' : ' on'}`, 'data-testid': 'reading-state' }, paused ? 'Paused' : 'Running')),
+    h('label', { class: 'check' },
+      h('input', { type: 'checkbox', 'data-key': 'scene-paused', checked: paused || undefined, onChange: (ev) => v.store.saveSettings({ scenePaused: ev.target.checked }) }),
+      h('span', {}, `Pause: no reads of ${kin.name} and no notes`)),
+    h('p', { class: 'help', 'data-testid': 'reads-today' }, `${paused ? 'Paused: the needs still change with time. ' : `Every ${CHECK_EVERY_MIN} min while you chat, then up to 90 min apart; every 2 h while ${kin.name} sleeps. `}Reads today: ${n}.`));
 }
 
 /** What the Kin is told: only facts it cannot know by itself, when they change. Never its mood. */
