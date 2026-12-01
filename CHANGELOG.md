@@ -2,6 +2,15 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
+## 0.6.0 · 30 nov 2026 (Fase 3b: ciclo e gravidez)
+- O ciclo vira um estado que evolui na virada do dia (`src/core/cycle.js`): varia ±1–2 dias por ciclo, atrasa 1–3 dias por estresse antes da ovulação (gripe, noite curta, treino em excesso) e não varia na pílula.
+- Menstruação com dias fortes (1–2) e leves (3–5), cólica conforme a intensidade dos sintomas, reação da libido (cai/igual/sobe), janela fértil com Desejo ×1,4 e TPM com Fome ×1,2 e peso no Mental.
+- Ficha: sintomas, libido na menstruação, contracepção (none/pill/iud; o antigo "pill" migra) e gravidez possível (desligada por padrão).
+- Gravidez opcional, calibrada pelo modelo do Agente 3 (cerca de 29–32 % por ciclo sem proteção): nunca contada na concepção; primeiro o atraso; contada por teste em cena ou com 21 dias de atraso; três trimestres; aviso do início das contrações aos 280 dias; 42 dias de pós-parto. A concepção e o teste esperam a leitura do chat (Fase 4).
+- Nota `[cycle]` com TTL de 6 h, renovação sem contar no limite do dia.
+- Revisão independente (duas rodadas): a concepção mudava a janela fértil no mesmo dia (o Kin "sabia"); editar as datas ou desligar o ciclo apagava uma gravidez e dizia "Period, day 1"; a TPM sumia num atraso com gravidez; o estresse era contado um dia depois; eventos de cena adiantavam o dia; estados danificados liam como atraso longo; a nota de atraso voltava atrás depois de editar o tamanho do ciclo.
+- 326 testes.
+
 ## 0.5.0 · 30 nov 2026 (Fase 3a: saúde)
 - A virada da meia-noite agora roda dentro do motor, um dia de cada vez: com o Kin 3 dias fora, os 3 sorteios diários acontecem (até 14 dias). Corrige o FASE3-B5.
 - Sorteios diários determinísticos (`src/core/rng.js`): o mesmo Kin no mesmo dia tem sempre o mesmo resultado, rode o app de 15 em 15 minutos ou uma vez por dia.

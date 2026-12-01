@@ -15,8 +15,9 @@ test('hygiene rateOf by hand', () => {
   approx(assert, r({ neatness: 'relaxed' }), 2.4, 1e-9);
   approx(assert, r({ neatness: 'neat' }), 3.6, 1e-9);
   approx(assert, r({}, { health: { condition: 'flu', stage: 'peak' } }), 3.75, 1e-9);
-  approx(assert, r({}, { phase: 'period' }), 3.9, 1e-9);
-  approx(assert, r({ neatness: 'neat' }, { health: { condition: 'flu', stage: 'peak' }, phase: 'period' }), 5.85, 1e-9, 'under ceiling 6');
+  approx(assert, r({}, { phase: 'period' }), 4.05, 1e-9);
+  approx(assert, r({}, { phase: 'period_light' }), 3.45, 1e-9);
+  approx(assert, r({ neatness: 'neat' }, { health: { condition: 'flu', stage: 'peak' }, phase: 'period' }), 6, 1e-9, '6.075 → ceiling 6');
   approx(assert, r({ neatness: 'relaxed' }, { asleep: true }), 1.2, 1e-9);
   approx(assert, r({}, { asleep: true }), 1.5, 1e-9);
 });

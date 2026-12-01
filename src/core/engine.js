@@ -1,10 +1,11 @@
 // One engine for the ten needs: each need computes its deterministic hourly rate from the profile, body state, health,
 // cycle and sleep, and time passes in 5-minute steps so sleep/wake boundaries, midnight rollovers, alcohol clearance,
 // caffeine loan crashes, interaction holdovers and exhaustion pass-outs are caught accurately. Pure: no Node.
-import { NEEDS, CONDITIONS, CYCLE_PHASES, bandOf, factOf, uiVal, alcoholStateOf, isCondition } from './needs.js';
+import { NEEDS, CONDITIONS, bandOf, factOf, uiVal, alcoholStateOf, isCondition } from './needs.js';
 import { zonedParts, minutesOfDay, clockMinutes, dayKey, daysBetween, startOfDay } from './time.js';
 import { oneLine } from './state.js';
 import { INFECTIONS, dailyHealth, healthRolls, lifestyleFlags, recoverySpeed, advanceHealth, immuneUntilAfter, headacheTriggers, maybeHeadache, maybeAllergy } from './health.js';
+import { stepCycle, cycleView, cycleEffects, cycleStressors, recordIntimacy, recordPregnancyTest } from './cycle.js';
 
 /** @import { Profile, Engine } from './state.js' */
 
@@ -86,12 +87,6 @@ const HEALTH_MENTAL_DELTA = { flu: 0.40, headache: 0.35, cold: 0.15, stomach: 0.
 const STAGE_STRENGTH = { start: 0.5, peak: 1, recovery: 0.5 };
 const SICK_DESIRE = 0.3;
 const SICK_SOCIAL = 0.5;
-
-const CYCLE_EFFECTS = {
-  period: { energy: 1.2, hygiene: 1.3, desire: 0.7 },
-  fertile: { desire: 1.4 },
-  pms: { hunger: 1.2 },
-};
 
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -176,8 +171,8 @@ export function mentalBodyFactor(m, atMs) {
   if (val('social') < 15) sum += 0.15;
   if (val('desire') < 15) sum += 0.15;
   if (val('hygiene') < 15) sum += 0.10;
-  if (m.phase === 'pms') sum += 0.10;
-  else if (m.phase === 'period') sum += 0.10;
+  const fx = cycleEffects(m.phase, m.profile || {});
+  if (fx) sum += fx.mental; // cramps on the heavy days, PMS
   return 1 + 0.9 * (1 - Math.exp(-sum / 0.9));
 }
 
@@ -211,8 +206,10 @@ export function mentalGainMult(snap, state, inSocial = false) {
 // ------------------------------------------------------------ rateOf (all 10 needs)
 
 /**
+ * `phase` is the cycle's effect now (cycleView's `fx`: period_heavy, pms, t1, ...; 'period' reads as the heavy days)
+ * and `nausea` whether today is a morning-nausea day of early pregnancy.
  * @typedef {{ asleep: boolean, sleepQuality: number, values: Object<string, number>, health: { condition: string, stage: string }|null,
- *   phase: string|null, profile: Profile, state?: Partial<Engine>, at?: Date, tz?: string, inWorkSchedule?: boolean,
+ *   phase: string|null, nausea?: boolean, profile: Profile, state?: Partial<Engine>, at?: Date, tz?: string, inWorkSchedule?: boolean,
  *   caffeineCrashRate?: number }} Moment
  */
 
@@ -229,6 +226,8 @@ export function rateOf(id, m) {
   const hungover = isHungover(s, atMs);
   const alcState = alcoholStateOf(s.alcoholUnits || 0, hungover);
   const sick = m.health && isCondition(m.health.condition) ? m.health : null;
+  const cyc = cycleEffects(m.phase, m.profile, { nausea: Boolean(m.nausea), at: m.at || null, tz: m.tz });
+  const cycleMultOf = (id) => (cyc && Object.prototype.hasOwnProperty.call(cyc.mult, id) ? cyc.mult[id] : 1);
 
   // 3. Energy asleep
   if (id === 'energy' && m.asleep) {
@@ -359,8 +358,7 @@ export function rateOf(id, m) {
     const applyBase = (label, mult) => { if (mult !== 1) { baseRaw *= mult; factors.push({ label, value: timesText(mult) }); } };
     const ageMult = desireAgeMult(m.profile.age);
     applyBase(`Age ${m.profile.age}`, ageMult);
-    const cycleMult = m.phase && (CYCLE_EFFECTS[m.phase] || {}).desire;
-    if (cycleMult) applyBase(CYCLE_PHASES[m.phase], cycleMult);
+    if (cyc) applyBase(cyc.label, cycleMultOf('desire'));
     if (alcState === 'Buzzed' || alcState === 'Tipsy') applyBase(alcState, 1.2);
     // Fix D-1: clamp [0.3, 8] BEFORE acute physical brakes
     let rate = clamp(baseRaw, rule.floor, rule.ceiling);
@@ -444,8 +442,8 @@ export function rateOf(id, m) {
     const effect = HEALTH_EFFECTS[sick.condition][id];
     if (effect) apply(CONDITIONS[sick.condition], strength(effect, sick.stage));
   }
-  const cycle = m.phase && (CYCLE_EFFECTS[m.phase] || {})[id];
-  if (cycle) apply(CYCLE_PHASES[m.phase], cycle);
+  if (cyc) apply(cyc.label, cycleMultOf(id));
+  if (id === 'hunger' && cyc && cyc.nausea) apply('Morning nausea', cyc.nausea);
 
   // Fix G3: ALWAYS clamp awake rate [floor, ceiling] BEFORE multiplying by asleep
   let rate = clamp(rawAwake, rule.floor, rule.ceiling);
@@ -501,7 +499,7 @@ export function isWorking(date, profile, tz) {
 export const QUALITY_FLOOR = 0.6;
 export const QUALITY_CEILING = 1.15;
 const RECENT_DRINK_H = 6;
-export function bedtimeQuality({ values = {}, health, phase, profile, caffeineAt, alcoholAt, alcoholUnits = 0, at }) {
+export function bedtimeQuality({ values = {}, health, phase = null, profile, caffeineAt, alcoholAt, alcoholUnits = 0, at }) {
   let q = SLEEP_TRAIT_MULT[profile.sleepTrait] ?? 1.0;
   const within = (iso) => Boolean(iso && at.getTime() - Date.parse(iso) <= RECENT_DRINK_H * 3600e3);
   if (values.bladder !== undefined && uiVal(values.bladder) < 30) q *= 0.85;
@@ -510,25 +508,18 @@ export function bedtimeQuality({ values = {}, health, phase, profile, caffeineAt
   if (within(caffeineAt)) q *= 0.85;
   if ((alcoholUnits || 0) >= 3.5) q *= 0.75;
   else if (within(alcoholAt)) q *= 0.85;
-  if (phase === 'period') q *= 0.9;
+  const fx = cycleEffects(phase, profile);
+  if (fx) q *= fx.sleep; // the heavy days of a period, the third trimester, postpartum
   return round(clamp(q, QUALITY_FLOOR, QUALITY_CEILING), 2);
 }
 
 /**
- * The cycle on the person's calendar day of `date`.
- * @returns {{ phase: 'period'|'fertile'|'pms'|'none', day: number, length: number }|null}
+ * The cycle on the person's calendar day of `date`, from the persisted cycle state `cs` (engine.cycleState); without
+ * one, the profile's seed at plain lengths. See cycle.js.
+ * @returns {ReturnType<typeof cycleView>}
  */
-export function cycleOn(date, profile, tz) {
-  if (!profile.cycle || profile.pill || !profile.lastPeriod) return null;
-  const length = profile.cycleLength;
-  const since = daysBetween(profile.lastPeriod, dayKey(date, tz));
-  const day = (((since % length) + length) % length) + 1;
-  const ovulation = length - 14;
-  let phase = 'none';
-  if (day <= 5) phase = 'period';
-  else if (day >= ovulation - 4 && day <= ovulation + 2) phase = 'fertile';
-  else if (day > length - 5) phase = 'pms';
-  return { phase, day, length };
+export function cycleOn(date, profile, tz, cs = null) {
+  return cycleView(cs, profile, dayKey(date, tz));
 }
 
 // ------------------------------------------------------------ ingestion & event helpers
@@ -782,17 +773,45 @@ export function applyIntimacy({ values, state, profile, kind = 'intimacy', at, s
 }
 
 /**
+ * The cycle side of a scene (Phase 4's reader calls this; nothing calls it yet): an intimacy act with protection
+ * info (`protected: true|false`, and `pillMissed` only when the scene says a pill was missed) may conceive, and a
+ * pregnancy test tells a pregnancy there is. An act without protection info, or solo, never conceives.
+ * Mutates `state.cycleState`. Nothing is told at conception.
+ * @returns {boolean} whether the cycle state changed
+ */
+export function applyCycleEvents({ state, profile, events = [], at, tz = 'UTC', kinId = null }) {
+  if (!kinId) return false;
+  const day = dayKey(at, tz);
+  const before = state.cycleState || null;
+  let cs = before;
+  for (const e of events) {
+    if (!e) continue;
+    if (e.kind === 'intimacy' && (e.protected === true || e.protected === false)) {
+      cs = recordIntimacy(cs, profile, day, { kinId, protected: e.protected, pillMissed: e.pillMissed === true });
+    } else if (e.kind === 'pregnancy_test') {
+      cs = recordPregnancyTest(cs, profile, day, { kinId });
+    }
+  }
+  if (cs === before) return false;
+  state.cycleState = cs;
+  return true;
+}
+
+/**
  * One turn's events applied together, in a fixed order so the result does not depend on the order they were read:
  * hygiene and bathroom, then the meal (so a drink with it sees the fuller stomach), then drinks, then ONE dominant
  * activity: intimacy, else exercise, else fun and social (one tier: a party is both, and its +Mental is the larger of
  * the two, not their sum). Every gate on a gain reads the values from before the turn.
  * A workout outranks fun and social so it is not also counted as a leisure session; one with an unknown intensity is
  * ignored, so a malformed workout cannot erase a real fun or social event of the same turn.
+ * With `kinId` (and the person's `tz`), the cycle side runs too (applyCycleEvents): intimacy with protection info and a
+ * pregnancy test.
  * @param {{ values: Object<string, number>, state: Partial<Engine>, profile: Profile, health?: { condition: string, stage: string }|null,
- *   events: Array<{ kind: 'hygiene'|'bathroom'|'meal'|'drink'|'intimacy'|'exercise'|'fun'|'social' } & Object<string, any>>, at: Date }} input
+ *   events: Array<{ kind: 'hygiene'|'bathroom'|'meal'|'drink'|'intimacy'|'exercise'|'fun'|'social'|'pregnancy_test' } & Object<string, any>>,
+ *   at: Date, kinId?: string|null, tz?: string }} input
  * @returns {{ applied: string[] }}
  */
-export function applySceneEvents({ values, state, profile, health = null, events = [], at }) {
+export function applySceneEvents({ values, state, profile, health = null, events = [], at, kinId = null, tz = 'UTC' }) {
   const snapshot = { ...values };
   const applied = [];
   const of = (kind) => events.filter((e) => e && e.kind === kind);
@@ -848,6 +867,11 @@ export function applySceneEvents({ values, state, profile, health = null, events
   if (washLast) {
     for (const e of of('hygiene').filter(washing)) { applyHygiene({ values, state, action: e.action, at }); applied.push('hygiene'); }
   }
+  const cycleEvents = [
+    ...(intimacy ? [{ kind: 'intimacy', protected: intimacy.protected, pillMissed: intimacy.pillMissed }] : []),
+    ...of('pregnancy_test'),
+  ];
+  if (cycleEvents.length && applyCycleEvents({ state, profile, events: cycleEvents, at, tz, kinId })) applied.push('cycle');
   return { applied };
 }
 
@@ -883,6 +907,7 @@ function activeCaffeineCrashRate(state, t, dt) {
  * step here. Mutates `state`; returns the health after the day's draw.
  */
 function newDay({ day, state, health, profile, kinId, at }) {
+  const healthBefore = health;
   // 1. The 5-step energy balance of the day that ended (partial days under 18 h tracked are skipped).
   const intake = state.dailyIntake || 0;
   let balance = null;
@@ -896,7 +921,12 @@ function newDay({ day, state, health, profile, kinId, at }) {
   //    illness drawn now is dated from the start of the day (`at`), whatever minute the run crossed midnight at.
   if (!kinId) return health;
   const flags = lifestyleFlags({ state, atMs: at.getTime(), balance, intake });
-  return dailyHealth({ kinId, day, health, immuneUntil: state.immuneUntil, profile, flags, at });
+  const after = dailyHealth({ kinId, day, health, immuneUntil: state.immuneUntil, profile, flags, at });
+  // 3. The cycle, after health so the stress delay sees the day's illness: a new cycle's draws, the stress delay
+  //    before ovulation, a pregnancy told after 21 days late, labor, postpartum's end.
+  const stressors = cycleStressors({ healthBefore, healthAfter: after, balance, intake, state, flags });
+  state.cycleState = stepCycle(state.cycleState || null, { profile, kinId, day, stressors });
+  return after;
 }
 
 /**
@@ -920,10 +950,11 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
   };
   const ids = Object.keys(values);
   const end = Math.min(to.getTime(), from.getTime() + MAX_GAP_H * 3600e3);
+  // The cycle of each day, read from the persisted state as it is (a day turn can change it: the cache is cleared).
   const phases = new Map();
-  const phaseAt = (d) => {
+  const cycleAt = (d) => {
     const k = dayKey(d, tz);
-    if (!phases.has(k)) { const c = cycleOn(d, profile, tz); phases.set(k, c ? c.phase : null); }
+    if (!phases.has(k)) phases.set(k, cycleView(state.cycleState || null, profile, k));
     return phases.get(k);
   };
   // The day the engine last ran in; one more than a day after `from` is not believed (see advance), so the
@@ -942,6 +973,7 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     if (stepDay > curDay) {
       health = newDay({ day: stepDay, state, health, profile, kinId, at: startOfDay(mid, tz) });
       curDay = stepDay;
+      phases.clear();
     }
     state.dayTrackedMin = (state.dayTrackedMin || 0) + Math.round(dt / 60000);
 
@@ -991,7 +1023,8 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       }
     }
 
-    const phase = phaseAt(mid);
+    const cyc = cycleAt(mid);
+    const phase = cyc ? cyc.fx : null;
     if (asleep && !state.asleep) {
       state.sleepQuality = bedtimeQuality({
         values, health, phase, profile,
@@ -1058,7 +1091,7 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     const crashShare = activeCaffeineCrashRate(state, t, dt);
     const caffeineCrashRate = asleep ? 0 : crashShare;
     const inWorkSchedule = !asleep && isWorking(mid, profile, tz);
-    const moment = { asleep, sleepQuality: state.sleepQuality ?? 1, values, health, phase, profile, state, at: mid, tz, inWorkSchedule, caffeineCrashRate };
+    const moment = { asleep, sleepQuality: state.sleepQuality ?? 1, values, health, phase, nausea: Boolean(cyc && cyc.nausea), profile, state, at: mid, tz, inWorkSchedule, caffeineCrashRate };
 
     // Fix G4: keep full IEEE-754 float inside the step loop
     const next = {};

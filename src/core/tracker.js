@@ -1,7 +1,8 @@
 // One Kin's entry, brought up to now: time passes in the engine since the last run, the daily counts start again on a
 // new day, and each need gets what the screen shows (value, rate and why, next band change, last refills). Also the
 // first-activation steps: the JSON keys read so far, and the start of tracking. Pure: no Node, no kin calls.
-import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, bedtimeQuality, cycleOn, needIdsFor } from './engine.js';
+import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, bedtimeQuality, needIdsFor } from './engine.js';
+import { stepCycle, cycleView, saneCycle, cycleEffects, isHeld } from './cycle.js';
 import { startingValues, NOT_READ_START } from './bootstrap.js';
 import { askedKeys } from './prompts.js';
 import { factRank, FINE } from './notes.js';
@@ -31,7 +32,7 @@ export function emptyEngine() {
     cognitiveMode: 'ordinary', lowMentalSince: null,
     refractoryUntil: null, highDesireSince: null,
     lastExercise: null, postWorkoutThirstUntil: null, postWorkoutHungerUntil: null, overtrainedAt: null,
-    day: null, bodyNote: null, bladderToldAt: null, cycleNote: null,
+    day: null, bodyNote: null, bladderToldAt: null, cycleNote: null, cycleState: null,
     immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
   };
 }
@@ -58,15 +59,24 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   const today = dayKey(now, tz);
   if (engine.day && daysBetween(today, engine.day) > 1) engine.day = null;
   if (engine.immuneUntil && daysBetween(today, engine.immuneUntil) > 22) engine.immuneUntil = null;
+  engine.cycleState = saneCycle(engine.cycleState || null, profile, today);
   const from = engine.at && Date.parse(engine.at) < now.getTime() ? new Date(engine.at) : now;
   const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health, kinId });
   const health = run.health;
   const state = { ...engine, ...run.state };
   const asleep = from.getTime() < now.getTime() || hadEngine ? Boolean(state.asleep) : isAsleep(now, profile, tz);
-  const cycle = cycleOn(now, profile, tz);
+  // The cycle brought to today (seeded on the first run, re-seeded when the profile's seed changed, caught up after
+  // a long gap); only a real run (with a Kin) keeps it. The day's stress delay ran at the rollover inside simulate.
+  const cycleDay = run.state.day && run.state.day > today ? run.state.day : today;
+  // This step is the run's own day: the profile is read now (a pregnancy turned off ends here, not on a replayed day).
+  if (kinId) state.cycleState = stepCycle(state.cycleState || null, { profile, kinId, day: cycleDay, seen: true });
+  const cyc = cycleView(state.cycleState || null, profile, cycleDay);
+  const cycle = cyc ? cycleEntry(cyc, profile) : null;
+  const held = isHeld(state.cycleState) ? state.cycleState : null;
+  const cycleHeld = held ? { kind: held.pregnancy ? 'pregnancy' : 'postpartum', told: Boolean(held.pregnancy && held.pregnancy.told) } : null;
   if (asleep && state.sleepQuality === null) {
     state.sleepQuality = bedtimeQuality({
-      values: run.values, health, phase: cycle && cycle.phase, profile,
+      values: run.values, health, phase: cyc && cyc.fx, profile,
       caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits, at: now,
     });
   }
@@ -77,7 +87,7 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   const inWorkSchedule = !asleep && isWorking(now, profile, tz);
   const moment = {
     asleep, sleepQuality: state.sleepQuality ?? 1, values: run.values, health,
-    phase: cycle && cycle.phase, profile, state, at: now, tz, inWorkSchedule,
+    phase: cyc && cyc.fx, nausea: Boolean(cyc && cyc.nausea), profile, state, at: now, tz, inWorkSchedule,
   };
   const next = nextChanges({ values: run.values, state, now, profile, tz, health });
 
@@ -108,10 +118,21 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
     needs,
     health,
     cycle,
+    cycleHeld,
     tellsToday: newDay ? 0 : entry.tellsToday,
     nextCheckAt: nextQuarter(now).toISOString(),
     engine: { ...state, at: now.toISOString(), values: run.values, asleep, day },
   };
+}
+
+/**
+ * The cycle as status.json keeps it for the screen and the notes: `pregnancy` is the body's truth for the person,
+ * with `told` saying whether the Kin knows yet.
+ */
+function cycleEntry(v, profile) {
+  const fx = v.fx === 'period_heavy' ? cycleEffects(v.fx, profile) : null;
+  const cramps = fx && fx.cramps ? (profile.symptoms === 'intense' ? 2 : 1) : 0;
+  return { phase: v.phase, day: v.day, length: v.length, late: v.late, flow: v.flow, cramps, pregnancy: v.pregnancy, postpartumWeek: v.postpartumWeek };
 }
 
 // ------------------------------------------------------------ the first activation
