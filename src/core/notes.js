@@ -4,6 +4,7 @@
 //   [cycle] Period, day 1: heavy flow, cramps.
 //   [health] A cold (day 2 of 4), at its peak: runny nose, blocked nose, sneezing, low energy.
 //   [physical] Sore muscles from a hard workout.
+//   [relationships] Haven't spoken with the person in 5 days.
 // Pure: no Node.
 import { NEEDS, CONDITIONS, isCondition, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
 import { isHungover, interactionPhase } from './engine.js';
@@ -20,6 +21,9 @@ export const HEALTH_TTL_HOURS = 2;
 /** Plan B, like the cycle: short, sent again while it holds; a long-term change is told for 24 h, then lapses. */
 export const PHYSICAL_KEY = 'physical';
 export const PHYSICAL_TTL_HOURS = 4;
+/** Plan B, like the others: short, sent again while it holds; when the person writes again it lapses within 3 h. */
+export const RELATIONSHIPS_KEY = 'relationships';
+export const RELATIONSHIPS_TTL_HOURS = 3;
 /** A note still needed is sent again this long before its ttl runs out. */
 const RENEW_BEFORE_MIN = 30;
 const BLADDER_FROM = 30;
@@ -379,5 +383,42 @@ export function physicalNote({ physical, note, now }) {
   if (!text) return null;
   const changed = !note || note.key !== text;
   if (!changed && !older(note.at, now, PHYSICAL_TTL_HOURS)) return null;
+  return { text, key: text, changed };
+}
+
+/**
+ * The [relationships] note's sentences, in fixed words: facts only (spec C4.4 and section 1), never a feeling or the
+ * state of the bond. Today only the calendar of absence, once it is past the type's grace (relationships.js
+ * quietDays); the person is "the person", as in every question to the Kin (no display name is known).
+ */
+export const RELATIONSHIPS_PHRASES = {
+  oneDay: "Haven't spoken with the person in over a day.",
+  days: (n) => `Haven't spoken with the person in ${n} days.`,
+};
+
+/**
+ * "[relationships] Haven't spoken with the person in 5 days." or null: an ordinary day says nothing (spec 12.2, rule
+ * 6), whatever the band. Phase 4 adds its facts here (an unresolved hurt's objective summary) for a bond under 60.
+ * @param {import('./state.js').RelationshipEntry|null} rel
+ */
+export function relationshipsText(rel) {
+  if (!rel) return null;
+  const parts = [];
+  if (rel.quietDays) parts.push(rel.quietDays === 1 ? RELATIONSHIPS_PHRASES.oneDay : RELATIONSHIPS_PHRASES.days(rel.quietDays));
+  return parts.length ? `[relationships] ${parts.join(' ')}` : null;
+}
+
+/**
+ * The relationships note to send now, or null: when its words change, and again 30 min before the 3 h ttl runs out
+ * while it still holds. Nothing to tell: the last note lapses by itself (no tombstone).
+ * `changed` is false for a renewal of the same note (it does not count as a new note in tellsToday).
+ * @param {{ relationship: import('./state.js').RelationshipEntry|null, note: { key: string, at: string }|null, now: Date }} input
+ * @returns {{ text: string, key: string, changed: boolean }|null}
+ */
+export function relationshipsNote({ relationship, note, now }) {
+  const text = relationshipsText(relationship);
+  if (!text) return null;
+  const changed = !note || note.key !== text;
+  if (!changed && !older(note.at, now, RELATIONSHIPS_TTL_HOURS)) return null;
   return { text, key: text, changed };
 }

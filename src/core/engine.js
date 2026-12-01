@@ -7,6 +7,7 @@ import { oneLine } from './state.js';
 import { INFECTIONS, addDays, dailyHealth, healthRolls, lifestyleFlags, recoverySpeed, advanceHealth, immuneUntilAfter, headacheTriggers, maybeHeadache, maybeAllergy } from './health.js';
 import { stepCycle, cycleView, cycleEffects, cycleStressors, recordIntimacy, recordPregnancyTest } from './cycle.js';
 import { fitnessMult, daySession, dailyPhysical, addDayExercise, soreWindow, bodyHeld, lastMovedMs, WORKOUT_BURN } from './physical.js';
+import { stepRelationshipsDay, shockActive, closeBondPresent, SHOCK, BOND_COMFORT } from './relationships.js';
 
 /** @import { Profile, Engine } from './state.js' */
 
@@ -160,8 +161,10 @@ export function mentalBodyFactor(m, atMs) {
   let sum = 0;
   if (val('bladder') < 15) sum += 0.40;
   if (isHungover(s, atMs)) sum += 0.40;
+  const eased = painkillerActive(s, atMs);
   if (m.health && isCondition(m.health.condition) && HEALTH_MENTAL_DELTA[m.health.condition]) {
-    sum += HEALTH_MENTAL_DELTA[m.health.condition] * stageStrength(m.health.stage);
+    const ease = eased && PAINKILLER_EASES.indexOf(m.health.condition) >= 0 ? PAINKILLER_MULT : 1;
+    sum += HEALTH_MENTAL_DELTA[m.health.condition] * stageStrength(m.health.stage) * ease;
   }
   if (val('energy') < 30) sum += 0.30;
   if ((s.alcoholUnits || 0) >= 2.0) sum += 0.30;
@@ -173,8 +176,25 @@ export function mentalBodyFactor(m, atMs) {
   if (val('desire') < 15) sum += 0.15;
   if (val('hygiene') < 15) sum += 0.10;
   const fx = cycleEffects(m.phase, m.profile || {});
-  if (fx) sum += fx.mental; // cramps on the heavy days, PMS
+  if (fx) sum += fx.mental - (eased ? fx.crampsMental * (1 - PAINKILLER_MULT) : 0); // cramps on the heavy days, PMS
+  if (shockActive(s.relationships, atMs)) sum += SHOCK.mental; // a hard blow in a bond (cross rule 5)
   return 1 + 0.9 * (1 - Math.exp(-sum / 0.9));
+}
+
+/**
+ * Unified medication (cross rule 3): a painkiller or anti-inflammatory taken in a scene (Phase 4 calls
+ * takePainkiller; nothing calls it yet) eases a headache's and the flu's Mental strain and the period cramps' at once,
+ * by half, for 5 h (the middle of the spec's 4–6 h).
+ */
+export const PAINKILLER_HOURS = 5;
+export const PAINKILLER_MULT = 0.5;
+const PAINKILLER_EASES = ['headache', 'flu'];
+export function painkillerActive(state, atMs) {
+  return Boolean(state && state.painkillerUntil && atMs < Date.parse(state.painkillerUntil));
+}
+/** A painkiller taken at `at`. Mutates `state`. */
+export function takePainkiller(state, at) {
+  state.painkillerUntil = new Date(at.getTime() + PAINKILLER_HOURS * 3600e3).toISOString();
 }
 
 /** The awake quiet-rest recovery never beats a night's sleep: at most 10 / h × the sleep quality. */
@@ -271,6 +291,8 @@ export function rateOf(id, m) {
     if (persMult !== 1) apply(m.profile.personality === 'introvert' ? 'Introvert' : 'Extrovert', persMult);
     if (s.socialTone === 'tense') apply('Tense tone', 1.5);
     if (s.intimateComfort && s.socialMode === 'in_person' && s.socialTone !== 'tense') apply('Close comfort', 0.6);
+    // A solid bond with the person, here and in peace (spec C4.2): the same 0.6, never on top of the close comfort.
+    else if (s.socialMode !== 'group' && s.socialTone !== 'tense' && closeBondPresent(s.relationships, atMs)) apply('Solid bond, together', BOND_COMFORT);
     const clamped = clamp(raw, rule.floor, rule.ceiling);
     if (clamped !== raw) factors.push({ label: raw > rule.ceiling ? 'Max drain' : 'Min drain', value: rateText(clamped) });
     factors.push({ label: 'Now', value: rateText(clamped) });
@@ -376,6 +398,7 @@ export function rateOf(id, m) {
     // Sweat alone does not brake Desire; being really unwashed or dirty does.
     if (s.soilState === 'dirty') applyBrake('Dirty', 0.6);
     else if (val('hygiene') < 20) applyBrake('Hygiene below 20', 0.6);
+    if (shockActive(s.relationships, atMs)) applyBrake('After a hard blow', SHOCK.desire);
     rate = round(Math.min(rule.ceiling, rate), 4);
     factors.push({ label: 'Awake (paused asleep)', value: timesText(1) });
     factors.push({ label: 'Now', value: rateText(rate) });
@@ -408,6 +431,7 @@ export function rateOf(id, m) {
       apply(s.mealProfile === 'sugary' ? 'Sugary food' : 'Rich meal', MEAL_PROF_MULT[s.mealProfile]);
     }
     if (activeUntil(s.postWorkoutHungerUntil, atMs)) apply('After a workout', POST_WORKOUT_MULT);
+    if (shockActive(s.relationships, atMs)) apply('After a hard blow', SHOCK.hunger);
   } else if (id === 'thirst') {
     const habit = HYDRATION_MULT[m.profile.hydration] ?? 1.0;
     if (habit !== 1) apply(m.profile.hydration === 'hydrated' ? 'Drinks water often' : 'Forgets to drink', habit);
@@ -503,7 +527,7 @@ export function isWorking(date, profile, tz) {
 export const QUALITY_FLOOR = 0.6;
 export const QUALITY_CEILING = 1.15;
 const RECENT_DRINK_H = 6;
-export function bedtimeQuality({ values = {}, health, phase = null, profile, caffeineAt, alcoholAt, alcoholUnits = 0, at }) {
+export function bedtimeQuality({ values = {}, health, phase = null, profile, caffeineAt, alcoholAt, alcoholUnits = 0, shock = false, at }) {
   let q = SLEEP_TRAIT_MULT[profile.sleepTrait] ?? 1.0;
   const within = (iso) => Boolean(iso && at.getTime() - Date.parse(iso) <= RECENT_DRINK_H * 3600e3);
   if (values.bladder !== undefined && uiVal(values.bladder) < 30) q *= 0.85;
@@ -514,6 +538,7 @@ export function bedtimeQuality({ values = {}, health, phase = null, profile, caf
   else if (within(alcoholAt)) q *= 0.85;
   const fx = cycleEffects(phase, profile);
   if (fx) q *= fx.sleep; // the heavy days of a period, the third trimester, postpartum
+  if (shock) q *= SHOCK.sleep; // the somatic shock of a hard blow in a bond (cross rule 5)
   return round(clamp(q, QUALITY_FLOOR, QUALITY_CEILING), 2);
 }
 
@@ -928,7 +953,7 @@ function activeCaffeineCrashRate(state, t, dt) {
 /**
  * The work of each new calendar day, run at the midnight rollover inside simulate's step loop, once per day crossed
  * and in order: a Kin away for 3 days gets 3 turns. Each subsystem adds its daily step here: health, then the cycle,
- * then the physical step. Mutates `state`; returns the health after the day's draw.
+ * then the physical step, then the relationships. Mutates `state`; returns the health after the day's draw.
  */
 function newDay({ day, state, health, profile, kinId, at }) {
   const healthBefore = health;
@@ -963,6 +988,8 @@ function newDay({ day, state, health, profile, kinId, at }) {
   state.cycleState = stepCycle(state.cycleState || null, { profile, kinId, day, stressors });
   // 4. Physical: fitness, the body's slow drift toward its set-point, the stiff clock and the long-term changes.
   dailyPhysical({ state, profile, at, net, intake, session, sick, held });
+  // 5. Relationships: absence past the grace cools the bond (only with a known contact), an unresolved hurt fades.
+  if (state.relationships) state.relationships = stepRelationshipsDay(state.relationships, { profile, day, atMs: at.getTime() });
   return after;
 }
 
@@ -1072,7 +1099,7 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       state.sleepQuality = bedtimeQuality({
         values, health, phase, profile,
         caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits,
-        at: new Date(t),
+        shock: shockActive(state.relationships, t), at: new Date(t),
       });
       state.sleepSince = new Date(t).toISOString();
       state.sleepStartEnergy = values.energy ?? null;

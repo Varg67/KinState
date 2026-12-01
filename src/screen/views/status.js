@@ -90,6 +90,16 @@ function physicalLine(p) {
   return `Fitness ${p.fitness} of 100, ${p.band}. Body: ${body}.${p.sore ? ' Sore muscles.' : ''}${p.stiff ? ' Stiff from days without moving.' : ''}`;
 }
 
+const BOND_TYPE = { acquaintance: 'Acquaintance', friend: 'Friend', close_friend: 'Close friend', crush: 'Crush', partner: 'Partner', married: 'Married', ex: 'Ex', family: 'Family' };
+const BOND_TIME = { new: 'under a month', established: 'months', long_term: 'years', deep_history: 'over five years' };
+const BOND_BAND = { solid: 'solid', cooling: 'cooling or shaken', strained: 'worn, in crisis', breaking: 'at a breaking point' };
+
+/** The bond with the person, for the person only: the numbers and the band are never told to the Kin. */
+function bondLine(r) {
+  const quiet = r.quietDays ? ` No message from you in ${r.quietDays === 1 ? 'over a day' : `${r.quietDays} days`}.` : '';
+  return `${BOND_TYPE[r.type] || 'Friend'}, ${BOND_TIME[r.duration] || 'months'}. Affection ${r.affection}, trust ${r.trust}: ${BOND_BAND[r.band] || 'solid'}.${quiet}${r.hurt ? ' An unresolved hurt.' : ''}${r.shock ? ' Shaken by a recent blow.' : ''}`;
+}
+
 function renderCondition(kin, entry) {
   const rows = [];
   if (entry.health) {
@@ -101,6 +111,9 @@ function renderCondition(kin, entry) {
   }
   if (entry.physical) {
     rows.push(fact({ iconName: 'fitness', label: 'Fitness and body', testid: 'physical', value: physicalLine(entry.physical) }));
+  }
+  if (entry.relationship) {
+    rows.push(fact({ iconName: 'users', label: 'The bond with you', testid: 'bond', value: bondLine(entry.relationship) }));
   }
   return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
 }

@@ -7,9 +7,9 @@ import { normalizeSettings, normalizeStatus, normalizeEntry, profileOf, oneLine 
 import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
 import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildMoodQuestion, buildCorrection } from '../src/core/prompts.js';
 import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
-import { readMood } from '../src/core/mood.js';
-import { bodyNote, cycleNote, cycleText, healthNote, physicalNote, physicalText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS } from '../src/core/notes.js';
-import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking } from '../src/core/tracker.js';
+import { readMood, contactAt } from '../src/core/mood.js';
+import { bodyNote, cycleNote, cycleText, healthNote, physicalNote, physicalText, relationshipsNote, relationshipsText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS } from '../src/core/notes.js';
+import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking, withContact } from '../src/core/tracker.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
 const RETRY_AFTER_MS = 3000;
@@ -152,14 +152,20 @@ async function tellAndRead(ctx, who, moved, base, now) {
   const checkpoint = told === saved ? saved : await save(ctx, who.id, told, saved);
   if (!checkpoint) return ok('Another update of this Kin was saved meanwhile.');
   const read = await readMoodOf(ctx, who, checkpoint);
-  if (read.entry === checkpoint) return read.result;
-  const last = await save(ctx, who.id, read.entry, checkpoint, { moodOnly: ctx.manual });
+  // The relationships note goes last, after the mood's contact reading is taken in: never told when the person is
+  // back (a live note is then not renewed and lapses within its 3 h).
+  const after = ctx.clock();
+  const withRead = read.entry.contact === checkpoint.contact ? read.entry : withContact(read.entry, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now: after });
+  const final = await tellRelationships(ctx, who, withRead, after);
+  if (final === checkpoint) return read.result;
+  const last = await save(ctx, who.id, final, checkpoint, { moodOnly: ctx.manual });
   if (!last) return ok('Another update of this Kin was saved meanwhile.');
   return read.result;
 }
 
 /**
- * Sends the body, health, cycle and physical notes if allowed (`settings.tellBody`), in that order.
+ * Sends the body, health, cycle and physical notes if allowed (`settings.tellBody`), in that order (the
+ * relationships note follows the mood reading: tellRelationships).
  * @param {Ctx} ctx @param {Who} who @param {Entry} entry @param {Date} now
  * @returns {Promise<Entry>}
  */
@@ -216,6 +222,30 @@ async function tellNotes(ctx, who, entry, now) {
   return e;
 }
 
+/**
+ * The relationships note, if allowed (`settings.tellBody`): decided after the run's contact reading. Nothing to
+ * tell: the last note is forgotten (it lapses by itself; plan B, no tombstone).
+ * @param {Ctx} ctx @param {Who} who @param {Entry} entry @param {Date} now
+ * @returns {Promise<Entry>}
+ */
+async function tellRelationships(ctx, who, entry, now) {
+  const engine = entry.engine;
+  if (!engine) return entry;
+  // A message the latest reading shows but that is not confirmed yet: hold. Nothing new is sent and the last note's
+  // record stays as it is (a stray answer must not make the note go out again, counted, at the next run).
+  const user = engine.relationships && engine.relationships.targets && Object.prototype.hasOwnProperty.call(engine.relationships.targets, 'user') ? engine.relationships.targets.user : null;
+  if (user && user.pending) return entry;
+  const rel = relationshipsNote({ relationship: entry.relationship, note: engine.relationshipsNote, now });
+  if (!rel) {
+    return engine.relationshipsNote && !relationshipsText(entry.relationship) ? { ...entry, engine: { ...engine, relationshipsNote: null } } : entry;
+  }
+  const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
+  if (!settings.ok || !settings.value.tellBody) return entry;
+  if (!await tell(ctx, who, rel.text, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS)) return entry;
+  // A renewal of the same note keeps it alive: it is not a new note, so it does not count in tellsToday.
+  return { ...entry, tellsToday: entry.tellsToday + (rel.changed ? 1 : 0), engine: { ...engine, relationshipsNote: { key: rel.key, at: now.toISOString() } } };
+}
+
 async function tell(ctx, who, text, key, ttl) {
   if (ctx.deadline - Date.now() < RESERVE_MS + TELL_TIMEOUT_MS) { ctx.log(`no time left to tell the ${key} note: at the next check`); return false; }
   try {
@@ -231,8 +261,11 @@ async function tell(ctx, who, text, key, ttl) {
 async function readMoodOf(ctx, who, entry) {
   const reply = await askAndRead(ctx, who, buildMoodQuestion(who.name), readMood);
   if (reply.ok) {
-    const at = ctx.clock().toISOString();
-    return { entry: { ...entry, mood: { ...reply.value.mood, at }, lastReadAt: at, error: null }, result: ok('Status updated.') };
+    const now = ctx.clock();
+    const at = now.toISOString();
+    // When the person last wrote (kept apart from the mood: never shown as it, never told); unknown keeps the last one.
+    const contact = contactAt(reply.value.contact, now) || entry.contact;
+    return { entry: { ...entry, mood: { ...reply.value.mood, at }, contact, lastReadAt: at, error: null }, result: ok('Status updated.') };
   }
   if (reply.kind === ERROR.TIME) return { entry, result: ok('Needs updated; the mood waits for the next check.') };
   const problem = reply.kind === ERROR.ANSWER ? `${who.name}’s mood couldn’t be read this time. KinState asks again at the next check.` : kindroidProblem(reply);
@@ -361,7 +394,20 @@ async function save(ctx, id, entry, base, { moodOnly = false } = {}) {
       return null;
     }
     // Manual reads may complete at the same checkpoint, but cannot replace another run's body or notes.
-    entry = { ...current, mood: entry.mood, lastReadAt: entry.lastReadAt, error: entry.error };
+    // This run's contact reading is taken into the saved bond (forward only, idempotent), and a relationships note
+    // it told is kept with its count, so the next run neither re-tells nor re-counts it.
+    const newer = (a, b) => (a && (!b || Date.parse(a.readAt) > Date.parse(b.readAt)) ? a : b);
+    let merged = { ...current, mood: entry.mood, contact: newer(entry.contact, current.contact), lastReadAt: entry.lastReadAt, error: entry.error };
+    merged = withContact(merged, { profile: profileOf(ctx.settings, id), tz: ctx.tz, now: ctx.clock() });
+    const told = entry.engine && base.engine && entry.engine.relationshipsNote && entry.engine.relationshipsNote !== base.engine.relationshipsNote ? entry.engine.relationshipsNote : null;
+    // Another manual read that told the same note already counted it: not twice.
+    const already = told && merged.engine && merged.engine.relationshipsNote && merged.engine.relationshipsNote.key === told.key;
+    if (told && merged.engine && !already) {
+      merged = { ...merged, tellsToday: merged.tellsToday + Math.max(0, entry.tellsToday - base.tellsToday), engine: { ...merged.engine, relationshipsNote: told } };
+    } else if (already && Date.parse(told.at) > Date.parse(merged.engine.relationshipsNote.at)) {
+      merged = { ...merged, engine: { ...merged.engine, relationshipsNote: told } }; // the later sending, uncounted
+    }
+    entry = merged;
   }
   const next = normalizeEntry({ ...entry, rev: rev + 1 });
   fresh.kins[id] = next;

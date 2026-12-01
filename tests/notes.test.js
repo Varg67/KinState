@@ -72,7 +72,7 @@ test('the cycle: a note when its words change, renewed 30 min before the 6 h ttl
 
 test('the mood is read from one line of JSON, with narration around it, and turned to the nearest of the list', () => {
   assert.deepEqual(readMood('{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again"}'),
-    { ok: true, mood: { mood: 'irritated', intensity: 6, about: 'someone else', cause: 'my sister cancelled our lunch again' } });
+    { ok: true, mood: { mood: 'irritated', intensity: 6, about: 'someone else', cause: 'my sister cancelled our lunch again' }, contact: null });
   assert.equal(readMood('*sighs* Fine. {"mood":"Annoyed","intensity":14,"about":"me","cause":"rain"}').mood.mood, 'irritated');
   assert.equal(readMood('{"mood":"Annoyed","intensity":14,"about":"me","cause":"rain"}').mood.intensity, 10);
   assert.equal(readMood('{"mood":"annoyed","about":"me"}').mood.about, 'myself');

@@ -123,6 +123,7 @@ Format: minified JSON only, on one line; no code fence or comment.
 "intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.
 "about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.
 "cause": what it is about, in your own words, at most 10 words.
+"last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
 The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
