@@ -25,7 +25,9 @@ export function parseHours(value) {
     return Number.isFinite(value) && value >= 0 && value <= MAX_HOURS ? round(value, 2) : null;
   }
   const s = String(value ?? '').toLowerCase().replace(/,(\d)/g, '.$1').trim();
-  if (!s) return null;
+  // Remove range separators from the sign check so "2 - 3" stays a valid range.
+  const signed = s.replace(/(\d)\s*[-–]\s*(?=\d)/g, '$1 to ');
+  if (!s || /[-−]\s*(?:\d|\.\d)/.test(signed)) return null;
   if (/\b(just now|right now|now)\b/.test(s) && !/\d/.test(s)) return 0;
   if (/\bhalf an? hour\b|\bhalf hour\b/.test(s)) return 0.5;
   const minutes = /(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)\b/.exec(s);

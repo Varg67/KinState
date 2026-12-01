@@ -46,6 +46,15 @@ export function emptyEngine() {
  * @returns {Entry}
  */
 export function advance(entry, { profile, tz, now, kinId = null }) {
+  const today = dayKey(now, tz);
+  const savedMs = entry.engine ? Date.parse(entry.engine.at) : NaN;
+  const savedAt = Number.isFinite(savedMs) ? new Date(savedMs) : null;
+  const futureDay = savedAt && daysBetween(today, dayKey(savedAt, tz)) > 1;
+  // A temporary rollback must not rewind the simulation cursor or reset counters. A checkpoint
+  // far in the future uses the same recovery rule as an implausible saved day.
+  if (savedAt && savedAt > now && !futureDay) {
+    return { ...entry, nextCheckAt: nextQuarter(now).toISOString() };
+  }
   const ids = needIdsFor(profile);
   const hadEngine = Boolean(entry.engine);
   const engine = entry.engine ? { ...emptyEngine(), ...entry.engine } : { ...emptyEngine(), at: now.toISOString(), asleep: isAsleep(now, profile, tz) };
@@ -56,11 +65,10 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   }
   // A stored day more than a day ahead of now (a damaged file, or a clock that once jumped forward) is not believed:
   // the forward-only day turns would otherwise never run again. The same for an immunity far past its 21 days.
-  const today = dayKey(now, tz);
   if (engine.day && daysBetween(today, engine.day) > 1) engine.day = null;
   if (engine.immuneUntil && daysBetween(today, engine.immuneUntil) > 22) engine.immuneUntil = null;
   engine.cycleState = saneCycle(engine.cycleState || null, profile, today);
-  const from = engine.at && Date.parse(engine.at) < now.getTime() ? new Date(engine.at) : now;
+  const from = savedAt && savedAt < now ? savedAt : now;
   const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health, kinId });
   const health = run.health;
   const state = { ...engine, ...run.state };

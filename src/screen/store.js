@@ -61,15 +61,19 @@ export function settingsFixes(S, tz) {
 
 export function createStore({ channel, kins, clock, onChange, announcer }) {
   const S = initialState(kins);
+  let savedSettings = S.settings;
 
   async function saveSettings(patch) {
-    S.settings = normalizeSettings({ ...S.settings, ...patch });
+    const change = normalizeSettings({ ...S.settings, ...patch });
+    S.settings = change;
     onChange(); // at once; the save goes on
     try {
-      await channel.write(SETTINGS_FILE, JSON.stringify(S.settings));
+      await channel.write(SETTINGS_FILE, JSON.stringify(change));
+      savedSettings = change;
       if (S.error && S.error.save) { S.error = null; onChange(); }
       return true;
     } catch {
+      if (S.settings === change) S.settings = savedSettings;
       S.error = { save: true, text: 'Your change could not be saved in Kindroid. Try again in a moment.' };
       announcer.alertOnce(S.error.text);
       onChange();
@@ -78,7 +82,7 @@ export function createStore({ channel, kins, clock, onChange, announcer }) {
   }
 
   async function loadSettings() {
-    try { S.settings = normalizeSettings(await channel.read(SETTINGS_FILE)); } catch { /* defaults; saving will retry */ }
+    try { S.settings = savedSettings = normalizeSettings(await channel.read(SETTINGS_FILE)); } catch { /* defaults; saving will retry */ }
   }
 
   /** What the run needs from the screen, saved whenever the Kins are known. Never from a still picture (no Kin list). */
