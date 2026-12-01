@@ -34,7 +34,9 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {string|null} inChatSince when the person came back to the chat (null: unknown, or away)
  * @property {Object<string, NeedState>} needs
  * @property {Health|null} health
- * @property {{ phase: string, day: number, length: number }|null} cycle
+ * @property {CycleEntry|null} cycle
+ * @property {{ kind: 'pregnancy'|'postpartum', told: boolean }|null} cycleHeld a pregnancy or postpartum under way,
+ *   kept even with the cycle off or the dates edited (for the profile's warning)
  * @property {{ mood: string, intensity: number, about: string, cause: string, at: string|null }|null} mood
  * @property {{ from: string|null, to: string|null, toldAt: string|null, items: AwayItem[], alsoSent: string[] }|null} away
  * @property {number} tellsToday notes told to the Kin today (kin tell)
@@ -128,7 +130,15 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {{ key: string, at: string }|null} healthNote the last [health] note: condition:stage:day, and when
  * @property {{ text: string, at: string }|null} bodyNote
  * @property {string|null} bladderToldAt
- * @property {{ phase: string, at: string }|null} cycleNote
+ * @property {{ key: string, at: string }|null} cycleNote the last [cycle] note (its text) and when
+ * @property {import('./cycle.js').CycleState|null} cycleState the evolving cycle (seeded from the profile)
+ */
+/**
+ * The cycle on the person's day, for the screen and the notes. `pregnancy` is the body's truth, shown to the person;
+ * `told` says whether the Kin knows yet.
+ * `cramps`: 0 none, 1 cramps, 2 strong cramps (the heavy days, by the profile's symptoms).
+ * @typedef {{ phase: string, day: number, length: number, late: number, flow: 'heavy'|'light'|null, cramps: number,
+ *   pregnancy: { week: number, trimester: number, told: boolean }|null, postpartumWeek: number|null }} CycleEntry
  */
 
 export const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
@@ -146,6 +156,9 @@ export const CHOICES = {
   sleepTrait: ['light-sleeper', 'normal', 'deep-sleeper'],
   neatness: ['relaxed', 'normal', 'neat'],
   immunity: ['weak', 'normal', 'strong'],
+  symptoms: ['mild', 'moderate', 'intense'],
+  periodLibido: ['drops', 'neutral', 'rises'],
+  contraception: ['none', 'pill', 'iud'],
   fertility: ['lower', 'usual', 'higher'],
   libido: ['none', 'low', 'medium', 'high'],
   relation: ['friend', 'partner', 'family', 'other'],
@@ -156,7 +169,8 @@ export const CHOICES = {
  * @typedef {{ age: number, sleepFrom: string, sleepTo: string, sleepTrait: string, workFrom: string, workTo: string,
  *   workLoad: string, cognitiveResilience: string, socialRoutine: string, personality: string, boredom: string,
  *   appetite: string, hydration: string, alcoholTolerance: string, neatness: string, immunity: string,
- *   allergies: string, cycle: boolean, cycleLength: number, lastPeriod: string|null, pill: boolean, fertility: string,
+ *   allergies: string, cycle: boolean, cycleLength: number, lastPeriod: string|null, symptoms: string,
+ *   periodLibido: string, contraception: string, fertility: string, pregnancyEnabled: boolean,
  *   libido: string, relation: string, bladderAccidents: boolean }} Profile
  */
 /** @type {Profile} */
@@ -167,7 +181,8 @@ export const PROFILE_DEFAULTS = {
   socialRoutine: 'medium', personality: 'neutral', boredom: 'normal',
   appetite: 'normal', hydration: 'normal', alcoholTolerance: 'average', neatness: 'normal',
   immunity: 'normal', allergies: '',
-  cycle: false, cycleLength: 28, lastPeriod: null, pill: false, fertility: 'usual',
+  cycle: false, cycleLength: 28, lastPeriod: null,
+  symptoms: 'moderate', periodLibido: 'drops', contraception: 'none', fertility: 'usual', pregnancyEnabled: false,
   libido: 'medium', relation: 'friend', bladderAccidents: false,
 };
 
@@ -225,12 +240,14 @@ export function normalizeProfile(raw) {
     workFrom: clock(p.workFrom, d.workFrom), workTo: clock(p.workTo, d.workTo),
     allergies: oneLine(p.allergies, 80),
     cycle: p.cycle === true, cycleLength: int(p.cycleLength, 21, 40, d.cycleLength), lastPeriod: day(p.lastPeriod),
-    pill: p.pill === true, bladderAccidents: p.bladderAccidents === true,
+    pregnancyEnabled: p.pregnancyEnabled === true, bladderAccidents: p.bladderAccidents === true,
   };
   for (const [key, options] of Object.entries(CHOICES)) {
     let def = d[key];
     if (key === 'appetite' && !p.appetite && legacyTraits.includes('big-eater')) def = 'big-eater';
     if (key === 'sleepTrait' && !p.sleepTrait && legacyTraits.includes('light-sleeper')) def = 'light-sleeper';
+    // 0.5.0 and before: `pill: true` is the pill as contraception.
+    if (key === 'contraception' && p.contraception === undefined && p.pill === true) def = 'pill';
     out[key] = oneOf(p[key], options, def);
   }
   return out;
@@ -492,6 +509,55 @@ function normalizeBootstrap(raw) {
   };
 }
 
+/** The evolving cycle (cycle.js), or null when anything essential is unreadable (the cycle then re-seeds). */
+export function normalizeCycleState(raw) {
+  if (!isObj(raw) || !day(raw.start) || typeof raw.seed !== 'string') return null;
+  const p = isObj(raw.pregnancy) && day(raw.pregnancy.conceivedOn) && day(raw.pregnancy.lmp) && raw.pregnancy.lmp <= raw.pregnancy.conceivedOn ? raw.pregnancy : null;
+  const stress = Number(raw.stress);
+  return {
+    seed: oneLine(raw.seed, 40),
+    start: raw.start,
+    fluct: int(raw.fluct, -2, 2, 0),
+    stress: Number.isFinite(stress) ? Math.round(Math.min(3, Math.max(0, stress)) * 2) / 2 : 0,
+    fertileFrom: raw.fertileFrom == null ? null : int(raw.fertileFrom, 1, 60, null),
+    viable: raw.viable === true,
+    lastDay: day(raw.lastDay),
+    nauseaDay: day(raw.nauseaDay),
+    pregnancy: p ? {
+      conceivedOn: p.conceivedOn, lmp: p.lmp, expected: p.expected == null ? null : int(p.expected, 21, 40, null), told: p.told === true,
+      toldBy: p.told === true ? oneOf(p.toldBy, ['test', 'late'], null) : null,
+      toldOn: p.told === true ? day(p.toldOn) : null,
+    } : null,
+    // Labor and the end of postpartum only as a pair 42 days apart; anything else is dropped (it would read as a
+    // period weeks late).
+    ...(birthPair(day(raw.laborDay), day(raw.postpartumUntil)) ? { laborDay: raw.laborDay, postpartumUntil: raw.postpartumUntil } : { laborDay: null, postpartumUntil: null }),
+  };
+}
+
+/** Whether `until` is 42 days after `labor` (the postpartum of cycle.js). */
+function birthPair(labor, until) {
+  if (!labor || !until) return false;
+  const ms = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  return Math.round((ms(until) - ms(labor)) / 864e5) === 42;
+}
+
+const FLOWS = ['heavy', 'light'];
+/** @returns {CycleEntry|null} */
+function normalizeCycleEntry(raw) {
+  if (!isObj(raw) || !Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.phase)) return null;
+  const p = isObj(raw.pregnancy) ? raw.pregnancy : null;
+  return {
+    phase: raw.phase,
+    day: int(raw.day, 1, 400, 1),
+    length: int(raw.length, 21, 40, 28),
+    late: int(raw.late, 0, 400, 0),
+    flow: raw.flow == null ? null : oneOf(raw.flow, FLOWS, null),
+    cramps: int(raw.cramps, 0, 2, 0),
+    pregnancy: p ? { week: int(p.week, 0, 45, 0), trimester: int(p.trimester, 1, 3, 1), told: p.told === true } : null,
+    postpartumWeek: raw.postpartumWeek == null ? null : int(raw.postpartumWeek, 1, 6, 1),
+  };
+}
+
 /** @returns {Engine|null} */
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
@@ -512,7 +578,9 @@ function normalizeEngine(raw) {
     day: day(raw.day),
     bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
     bladderToldAt: isoOrNull(raw.bladderToldAt),
-    cycleNote: isObj(raw.cycleNote) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.cycleNote.phase) && isoOrNull(raw.cycleNote.at) ? { phase: raw.cycleNote.phase, at: isoOrNull(raw.cycleNote.at) } : null,
+    // 0.5.0 kept { phase, at }: read as a key that matches no note, so the new note goes out once.
+    cycleNote: /** @type {any} */ (note(raw.cycleNote, 'key') || (isObj(raw.cycleNote) && typeof raw.cycleNote.phase === 'string' && isoOrNull(raw.cycleNote.at) ? { key: oneLine(raw.cycleNote.phase, 40), at: raw.cycleNote.at } : null)),
+    cycleState: normalizeCycleState(raw.cycleState),
     immuneUntil: day(raw.immuneUntil),
     headacheDay: day(raw.headacheDay),
     allergyDay: day(raw.allergyDay),
@@ -526,7 +594,6 @@ export function normalizeEntry(raw) {
   /** @type {Object<string, NeedState>} */
   const needs = {};
   if (isObj(e.needs)) for (const id of NEED_IDS) if (isObj(e.needs[id])) needs[id] = normalizeNeed(e.needs[id]);
-  const c = isObj(e.cycle) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, e.cycle.phase) ? e.cycle : null;
   return {
     name: oneLine(e.name, 60) || null,
     phase: oneOf(e.phase, ['new', 'bootstrap', 'tracking'], Object.keys(needs).length ? 'tracking' : 'new'),
@@ -535,7 +602,8 @@ export function normalizeEntry(raw) {
     inChatSince: isoOrNull(e.inChatSince),
     needs,
     health: normalizeHealth(e.health),
-    cycle: c ? { phase: c.phase, day: int(c.day, 1, 60, 1), length: int(c.length, 21, 40, 28) } : null,
+    cycle: normalizeCycleEntry(e.cycle),
+    cycleHeld: isObj(e.cycleHeld) && ['pregnancy', 'postpartum'].indexOf(e.cycleHeld.kind) >= 0 ? { kind: e.cycleHeld.kind, told: e.cycleHeld.told === true } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),
     tellsToday: int(e.tellsToday, 0, 999, 0),

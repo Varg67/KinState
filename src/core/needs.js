@@ -146,7 +146,8 @@ export function illnessDays(progress, baseHours) {
   const days = Math.max(1, Math.round(baseHours / 24));
   return { day: Math.min(days, Math.floor((progress * baseHours) / 24) + 1), days };
 }
-export const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '' };
+/** The cycle's phases as status.json keeps them (cycle.js works them out), with the screen's words. */
+export const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '', late: 'Period late', pregnant: 'Pregnant', labor: 'Labor', postpartum: 'Postpartum' };
 
 /** The mood list asked to the Kin (spec, section 10): The Sims 4's emotions and a few more. */
 export const MOODS = ['fine', 'happy', 'content', 'playful', 'flirty', 'affectionate', 'confident', 'focused', 'inspired', 'energized', 'relieved', 'bored', 'tense', 'anxious', 'sad', 'lonely', 'irritated', 'angry', 'jealous', 'embarrassed', 'guilty', 'scared', 'uncomfortable', 'dazed'];

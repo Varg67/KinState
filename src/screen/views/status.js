@@ -21,7 +21,7 @@ export function renderStatus(v, kin) {
       h('div', { class: 'card-body' },
         entry.away ? awayBanner(v, kin, entry) : null,
         renderNeeds(v, entry),
-        renderCondition(entry),
+        renderCondition(kin, entry),
         renderMood(v, kin, entry),
         renderUpdate(v, entry, busy),
         renderProblem(v, kin, entry, busy),
@@ -70,16 +70,27 @@ function renderNeeds(v, entry) {
   return [h('h2', { class: 'section-title' }, 'Body'), h('div', { class: 'needs' }, ...rows)];
 }
 
-function renderCondition(entry) {
+/** The cycle in words for the person. An untold pregnancy is shown, marked as not known to the Kin yet. */
+function cycleLine(kin, c) {
+  const p = c.pregnancy;
+  let line;
+  if (c.phase === 'period') line = `Period, day ${c.day} (${c.flow === 'heavy' ? 'heavy' : 'lighter'} flow${c.cramps === 2 ? ', strong cramps' : c.cramps === 1 ? ', cramps' : ''}).`;
+  else if (c.phase === 'late') line = `Period ${c.late} day${c.late === 1 ? '' : 's'} late (day ${c.day}, usually ${c.length}).`;
+  else if (c.phase === 'pregnant' && p) line = `Pregnant, week ${p.week} (trimester ${p.trimester}).`;
+  else if (c.phase === 'labor') line = 'Labor has started.';
+  else if (c.phase === 'postpartum') line = `Postpartum, week ${c.postpartumWeek} of 6.`;
+  else line = CYCLE_PHASES[c.phase] ? `${CYCLE_PHASES[c.phase]}, day ${c.day} of ${c.length}.` : `Day ${c.day} of ${c.length}.`;
+  return p && !p.told ? `${line} Pregnant, week ${p.week}: not known to ${kin.name} yet.` : line;
+}
+
+function renderCondition(kin, entry) {
   const rows = [];
   if (entry.health) {
     const x = entry.health;
     rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}${x.days > 1 ? `, day ${x.day} of ${x.days}` : ''}. ${STAGES[x.stage]}.` }));
   }
   if (entry.cycle) {
-    const c = entry.cycle;
-    const phase = CYCLE_PHASES[c.phase];
-    rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: phase ? `${phase}, day ${c.day} of ${c.length}.` : `Day ${c.day} of ${c.length}.` }));
+    rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: cycleLine(kin, entry.cycle) }));
   }
   return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
 }

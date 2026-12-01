@@ -51,15 +51,22 @@ test('sleep comes from the profile’s schedule, on the person’s clock', () =>
   assert.equal(isAsleep(new Date('2026-11-29T03:00:00Z'), dayShift, TZ), false);
 });
 
-test('the cycle comes from the calendar: period, fertile window, PMS, and nothing on the pill', () => {
+test('the cycle without a saved state reads the profile\'s seed at plain lengths; the pill keeps the period, not the fertile days', () => {
   const p = profile({ cycle: true, cycleLength: 28, lastPeriod: '2026-11-04' });
-  const on = (iso) => cycleOn(new Date(iso), p, TZ);
-  assert.deepEqual(on('2026-11-04T15:00:00Z'), { phase: 'period', day: 1, length: 28 });
+  const on = (iso, pp = p) => cycleOn(new Date(iso), pp, TZ);
+  assert.equal(on('2026-11-04T15:00:00Z').phase, 'period');
+  assert.equal(on('2026-11-04T15:00:00Z').flow, 'heavy');
+  assert.equal(on('2026-11-04T15:00:00Z').day, 1);
+  assert.equal(on('2026-11-07T15:00:00Z').flow, 'light');
   assert.equal(on('2026-11-15T15:00:00Z').phase, 'fertile');
   assert.equal(on('2026-11-11T15:00:00Z').phase, 'none');
-  assert.deepEqual(on('2026-11-28T15:00:00Z'), { phase: 'pms', day: 25, length: 28 });
+  assert.equal(on('2026-11-28T15:00:00Z').phase, 'pms');
+  assert.equal(on('2026-11-28T15:00:00Z').day, 25);
   assert.equal(on('2026-12-02T15:00:00Z').phase, 'period');
-  assert.equal(cycleOn(new Date('2026-11-28T15:00:00Z'), profile({ cycle: true, lastPeriod: '2026-11-04', pill: true }), TZ), null);
+  const pill = profile({ cycle: true, lastPeriod: '2026-11-04', contraception: 'pill' });
+  assert.equal(on('2026-11-15T15:00:00Z', pill).phase, 'none', 'no fertile window on the pill');
+  assert.equal(on('2026-11-28T15:00:00Z', pill).phase, 'pms');
+  assert.equal(on('2026-11-04T15:00:00Z', pill).phase, 'period');
   assert.equal(cycleOn(new Date('2026-11-28T15:00:00Z'), profile({}), TZ), null);
 });
 

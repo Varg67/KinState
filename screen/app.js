@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.5.0';
+const APP_VERSION = '0.6.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -203,7 +203,7 @@ function illnessDays(progress, baseHours) {
   const days = Math.max(1, Math.round(baseHours / 24));
   return { day: Math.min(days, Math.floor((progress * baseHours) / 24) + 1), days };
 }
-const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '' };
+const CYCLE_PHASES = { period: 'Period', fertile: 'Fertile window', pms: 'PMS', none: '', late: 'Period late', pregnant: 'Pregnant', labor: 'Labor', postpartum: 'Postpartum' };
 
 const MOODS = ['fine', 'happy', 'content', 'playful', 'flirty', 'affectionate', 'confident', 'focused', 'inspired', 'energized', 'relieved', 'bored', 'tense', 'anxious', 'sad', 'lonely', 'irritated', 'angry', 'jealous', 'embarrassed', 'guilty', 'scared', 'uncomfortable', 'dazed'];
 const MOOD_ABOUT = ['myself', 'my body', 'the person', 'someone else', 'a situation', 'nothing in particular'];
@@ -370,6 +370,9 @@ const CHOICES = {
   sleepTrait: ['light-sleeper', 'normal', 'deep-sleeper'],
   neatness: ['relaxed', 'normal', 'neat'],
   immunity: ['weak', 'normal', 'strong'],
+  symptoms: ['mild', 'moderate', 'intense'],
+  periodLibido: ['drops', 'neutral', 'rises'],
+  contraception: ['none', 'pill', 'iud'],
   fertility: ['lower', 'usual', 'higher'],
   libido: ['none', 'low', 'medium', 'high'],
   relation: ['friend', 'partner', 'family', 'other'],
@@ -382,7 +385,8 @@ const PROFILE_DEFAULTS = {
   socialRoutine: 'medium', personality: 'neutral', boredom: 'normal',
   appetite: 'normal', hydration: 'normal', alcoholTolerance: 'average', neatness: 'normal',
   immunity: 'normal', allergies: '',
-  cycle: false, cycleLength: 28, lastPeriod: null, pill: false, fertility: 'usual',
+  cycle: false, cycleLength: 28, lastPeriod: null,
+  symptoms: 'moderate', periodLibido: 'drops', contraception: 'none', fertility: 'usual', pregnancyEnabled: false,
   libido: 'medium', relation: 'friend', bladderAccidents: false,
 };
 
@@ -431,12 +435,13 @@ function normalizeProfile(raw) {
     workFrom: clock(p.workFrom, d.workFrom), workTo: clock(p.workTo, d.workTo),
     allergies: oneLine(p.allergies, 80),
     cycle: p.cycle === true, cycleLength: int(p.cycleLength, 21, 40, d.cycleLength), lastPeriod: day(p.lastPeriod),
-    pill: p.pill === true, bladderAccidents: p.bladderAccidents === true,
+    pregnancyEnabled: p.pregnancyEnabled === true, bladderAccidents: p.bladderAccidents === true,
   };
   for (const [key, options] of Object.entries(CHOICES)) {
     let def = d[key];
     if (key === 'appetite' && !p.appetite && legacyTraits.includes('big-eater')) def = 'big-eater';
     if (key === 'sleepTrait' && !p.sleepTrait && legacyTraits.includes('light-sleeper')) def = 'light-sleeper';
+    if (key === 'contraception' && p.contraception === undefined && p.pill === true) def = 'pill';
     out[key] = oneOf(p[key], options, def);
   }
   return out;
@@ -676,6 +681,50 @@ function normalizeBootstrap(raw) {
   };
 }
 
+function normalizeCycleState(raw) {
+  if (!isObj(raw) || !day(raw.start) || typeof raw.seed !== 'string') return null;
+  const p = isObj(raw.pregnancy) && day(raw.pregnancy.conceivedOn) && day(raw.pregnancy.lmp) && raw.pregnancy.lmp <= raw.pregnancy.conceivedOn ? raw.pregnancy : null;
+  const stress = Number(raw.stress);
+  return {
+    seed: oneLine(raw.seed, 40),
+    start: raw.start,
+    fluct: int(raw.fluct, -2, 2, 0),
+    stress: Number.isFinite(stress) ? Math.round(Math.min(3, Math.max(0, stress)) * 2) / 2 : 0,
+    fertileFrom: raw.fertileFrom == null ? null : int(raw.fertileFrom, 1, 60, null),
+    viable: raw.viable === true,
+    lastDay: day(raw.lastDay),
+    nauseaDay: day(raw.nauseaDay),
+    pregnancy: p ? {
+      conceivedOn: p.conceivedOn, lmp: p.lmp, expected: p.expected == null ? null : int(p.expected, 21, 40, null), told: p.told === true,
+      toldBy: p.told === true ? oneOf(p.toldBy, ['test', 'late'], null) : null,
+      toldOn: p.told === true ? day(p.toldOn) : null,
+    } : null,
+    ...(birthPair(day(raw.laborDay), day(raw.postpartumUntil)) ? { laborDay: raw.laborDay, postpartumUntil: raw.postpartumUntil } : { laborDay: null, postpartumUntil: null }),
+  };
+}
+
+function birthPair(labor, until) {
+  if (!labor || !until) return false;
+  const ms = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  return Math.round((ms(until) - ms(labor)) / 864e5) === 42;
+}
+
+const FLOWS = ['heavy', 'light'];
+function normalizeCycleEntry(raw) {
+  if (!isObj(raw) || !Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.phase)) return null;
+  const p = isObj(raw.pregnancy) ? raw.pregnancy : null;
+  return {
+    phase: raw.phase,
+    day: int(raw.day, 1, 400, 1),
+    length: int(raw.length, 21, 40, 28),
+    late: int(raw.late, 0, 400, 0),
+    flow: raw.flow == null ? null : oneOf(raw.flow, FLOWS, null),
+    cramps: int(raw.cramps, 0, 2, 0),
+    pregnancy: p ? { week: int(p.week, 0, 45, 0), trimester: int(p.trimester, 1, 3, 1), told: p.told === true } : null,
+    postpartumWeek: raw.postpartumWeek == null ? null : int(raw.postpartumWeek, 1, 6, 1),
+  };
+}
+
 function normalizeEngine(raw) {
   if (!isObj(raw)) return null;
   const values = {};
@@ -694,7 +743,8 @@ function normalizeEngine(raw) {
     day: day(raw.day),
     bodyNote: /** @type {any} */ (note(raw.bodyNote, 'text')),
     bladderToldAt: isoOrNull(raw.bladderToldAt),
-    cycleNote: isObj(raw.cycleNote) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.cycleNote.phase) && isoOrNull(raw.cycleNote.at) ? { phase: raw.cycleNote.phase, at: isoOrNull(raw.cycleNote.at) } : null,
+    cycleNote: /** @type {any} */ (note(raw.cycleNote, 'key') || (isObj(raw.cycleNote) && typeof raw.cycleNote.phase === 'string' && isoOrNull(raw.cycleNote.at) ? { key: oneLine(raw.cycleNote.phase, 40), at: raw.cycleNote.at } : null)),
+    cycleState: normalizeCycleState(raw.cycleState),
     immuneUntil: day(raw.immuneUntil),
     headacheDay: day(raw.headacheDay),
     allergyDay: day(raw.allergyDay),
@@ -706,7 +756,6 @@ function normalizeEntry(raw) {
   const e = isObj(raw) ? raw : {};
   const needs = {};
   if (isObj(e.needs)) for (const id of NEED_IDS) if (isObj(e.needs[id])) needs[id] = normalizeNeed(e.needs[id]);
-  const c = isObj(e.cycle) && Object.prototype.hasOwnProperty.call(CYCLE_PHASES, e.cycle.phase) ? e.cycle : null;
   return {
     name: oneLine(e.name, 60) || null,
     phase: oneOf(e.phase, ['new', 'bootstrap', 'tracking'], Object.keys(needs).length ? 'tracking' : 'new'),
@@ -715,7 +764,8 @@ function normalizeEntry(raw) {
     inChatSince: isoOrNull(e.inChatSince),
     needs,
     health: normalizeHealth(e.health),
-    cycle: c ? { phase: c.phase, day: int(c.day, 1, 60, 1), length: int(c.length, 21, 40, 28) } : null,
+    cycle: normalizeCycleEntry(e.cycle),
+    cycleHeld: isObj(e.cycleHeld) && ['pregnancy', 'postpartum'].indexOf(e.cycleHeld.kind) >= 0 ? { kind: e.cycleHeld.kind, told: e.cycleHeld.told === true } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),
     tellsToday: int(e.tellsToday, 0, 999, 0),
@@ -733,7 +783,7 @@ function normalizeStatus(raw) {
   if (isObj(o.kins)) for (const [id, e] of Object.entries(o.kins)) if (id) kins[id] = normalizeEntry(e);
   return { v: 1, runVersion: typeof o.runVersion === 'string' ? o.runVersion : null, kins };
 }
-return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeEntry, normalizeStatus };
+return { THEMES, CHOICES, PROFILE_DEFAULTS, oneLine, normalizeProfile, normalizeSettings, profileOf, FACT_SCHEMA, normalizeCycleState, normalizeEntry, normalizeStatus };
 });
 
 __def("src/screen/announcer.js", function () {
@@ -1550,6 +1600,9 @@ const WORDS = {
   sleepTrait: { 'light-sleeper': 'Light sleeper', normal: 'Normal', 'deep-sleeper': 'Deep sleeper' },
   neatness: { relaxed: 'Relaxed', normal: 'Normal', neat: 'Neat' },
   immunity: { weak: 'Weak', normal: 'Normal', strong: 'Strong' },
+  symptoms: { mild: 'Mild', moderate: 'Moderate', intense: 'Intense' },
+  periodLibido: { drops: 'Drops', neutral: 'Neutral', rises: 'Rises' },
+  contraception: { none: 'None', pill: 'Pill', iud: 'IUD or implant' },
   fertility: { lower: 'Lower', usual: 'Usual', higher: 'Higher' },
   libido: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
   relation: { friend: 'Friend', partner: 'Partner', family: 'Family', other: 'Other' },
@@ -1576,6 +1629,35 @@ function checkRow(v, key, text, why, { disabled = false } = {}) {
   return h('label', { class: 'check' },
     h('input', { type: 'checkbox', 'data-key': `f-${key}`, checked: v.S.draft[key] || undefined, disabled: disabled || undefined, onChange: (ev) => v.store.setDraft({ [key]: ev.target.checked }, { render: true }) }),
     h('span', {}, text, why ? h('span', { class: 'why' }, ` · ${why}`) : null));
+}
+
+function heldWarning(v, kin, where) {
+  const held = v.store.entryOf(kin.id).cycleHeld;
+  if (!held) return null;
+  const what = held.kind === 'pregnancy' ? 'A pregnancy is under way' : `${kin.name} is in the weeks after giving birth`;
+  const text = where === 'off'
+    ? (held.kind === 'pregnancy' ? 'Turning this off ends the pregnancy under way.' : 'Turning this off ends the weeks after the birth and starts a new cycle.')
+    : `${what}. Changing the dates or turning the cycle off won’t end it; the cycle starts again after the weeks that follow the birth.`;
+  return h('p', { class: 'help', 'data-testid': `held-${where}` }, icon('alert', { size: 14 }), ` ${text}`);
+}
+
+function cycleFields(v, kin, d) {
+  return [
+    h('div', { class: 'pair' },
+      h('div', {}, h('label', { class: 'label', for: 'f-cycleLength' }, 'Cycle length (days)'),
+        h('input', { id: 'f-cycleLength', class: 'text-input', type: 'number', min: 21, max: 40, value: String(d.cycleLength), 'data-key': 'f-cycleLength', onChange: (ev) => v.store.setDraft({ cycleLength: Number(ev.target.value) }) })),
+      h('div', {}, h('label', { class: 'label', for: 'f-lastPeriod' }, 'Last period began'),
+        h('input', { id: 'f-lastPeriod', class: 'text-input', type: 'date', value: d.lastPeriod || '', 'data-key': 'f-lastPeriod', onChange: (ev) => v.store.setDraft({ lastPeriod: ev.target.value || null }) }))),
+    v.store.entryOf(kin.id).cycleHeld
+      ? h('p', { class: 'help', 'data-testid': 'cycle-dates-help' }, 'Where the cycle starts. Each cycle then runs a day or two shorter or longer on its own.')
+      : h('p', { class: 'help', 'data-testid': 'cycle-dates-help' }, 'Where the cycle starts. Each cycle then runs a day or two shorter or longer on its own; changing either starts it again from here.'),
+    choice(v, 'symptoms', 'Period symptoms', 'Cramps on the first days, and how much PMS weighs.'),
+    choice(v, 'periodLibido', 'Desire during the period'),
+    choice(v, 'contraception', 'Contraception', 'The pill keeps the cycle regular, with no fertile days and milder symptoms. A condom is for each scene.'),
+    checkRow(v, 'pregnancyEnabled', 'Pregnancy can happen', `off by default; ${kin.name} is told only after a test or a long delay`),
+    heldWarning(v, kin, 'off'),
+    d.pregnancyEnabled ? choice(v, 'fertility', 'Fertility') : null,
+  ];
 }
 
 function renderProfile(v, kin) {
@@ -1613,13 +1695,8 @@ function renderProfile(v, kin) {
 
         h('h2', { class: 'form-section' }, 'Cycle'),
         checkRow(v, 'cycle', `${kin.name} has a menstrual cycle`),
-        h('div', { class: 'pair' },
-          h('div', {}, h('label', { class: 'label', for: 'f-cycleLength' }, 'Cycle length (days)'),
-            h('input', { id: 'f-cycleLength', class: 'text-input', type: 'number', min: 21, max: 40, value: String(d.cycleLength), disabled: !d.cycle || undefined, 'data-key': 'f-cycleLength', onChange: (ev) => v.store.setDraft({ cycleLength: Number(ev.target.value) }) })),
-          h('div', {}, h('label', { class: 'label', for: 'f-lastPeriod' }, 'Last period began'),
-            h('input', { id: 'f-lastPeriod', class: 'text-input', type: 'date', value: d.lastPeriod || '', disabled: !d.cycle || undefined, 'data-key': 'f-lastPeriod', onChange: (ev) => v.store.setDraft({ lastPeriod: ev.target.value || null }) }))),
-        checkRow(v, 'pill', 'Takes the pill', 'pauses the cycle; it can still fail', { disabled: !d.cycle }),
-        choice(v, 'fertility', 'Fertility'),
+        heldWarning(v, kin, 'dates'),
+        ...(d.cycle ? cycleFields(v, kin, d) : []),
 
         h('h2', { class: 'form-section' }, 'Desire and relationships'),
         choice(v, 'libido', 'Libido', 'None turns Desire off.'),
@@ -1682,7 +1759,7 @@ function renderStatus(v, kin) {
       h('div', { class: 'card-body' },
         entry.away ? awayBanner(v, kin, entry) : null,
         renderNeeds(v, entry),
-        renderCondition(entry),
+        renderCondition(kin, entry),
         renderMood(v, kin, entry),
         renderUpdate(v, entry, busy),
         renderProblem(v, kin, entry, busy),
@@ -1729,16 +1806,26 @@ function renderNeeds(v, entry) {
   return [h('h2', { class: 'section-title' }, 'Body'), h('div', { class: 'needs' }, ...rows)];
 }
 
-function renderCondition(entry) {
+function cycleLine(kin, c) {
+  const p = c.pregnancy;
+  let line;
+  if (c.phase === 'period') line = `Period, day ${c.day} (${c.flow === 'heavy' ? 'heavy' : 'lighter'} flow${c.cramps === 2 ? ', strong cramps' : c.cramps === 1 ? ', cramps' : ''}).`;
+  else if (c.phase === 'late') line = `Period ${c.late} day${c.late === 1 ? '' : 's'} late (day ${c.day}, usually ${c.length}).`;
+  else if (c.phase === 'pregnant' && p) line = `Pregnant, week ${p.week} (trimester ${p.trimester}).`;
+  else if (c.phase === 'labor') line = 'Labor has started.';
+  else if (c.phase === 'postpartum') line = `Postpartum, week ${c.postpartumWeek} of 6.`;
+  else line = CYCLE_PHASES[c.phase] ? `${CYCLE_PHASES[c.phase]}, day ${c.day} of ${c.length}.` : `Day ${c.day} of ${c.length}.`;
+  return p && !p.told ? `${line} Pregnant, week ${p.week}: not known to ${kin.name} yet.` : line;
+}
+
+function renderCondition(kin, entry) {
   const rows = [];
   if (entry.health) {
     const x = entry.health;
     rows.push(fact({ iconName: 'health', label: 'Health', testid: 'health', value: `${CONDITIONS[x.condition]}${x.days > 1 ? `, day ${x.day} of ${x.days}` : ''}. ${STAGES[x.stage]}.` }));
   }
   if (entry.cycle) {
-    const c = entry.cycle;
-    const phase = CYCLE_PHASES[c.phase];
-    rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: phase ? `${phase}, day ${c.day} of ${c.length}.` : `Day ${c.day} of ${c.length}.` }));
+    rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: cycleLine(kin, entry.cycle) }));
   }
   return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
 }
@@ -1786,4 +1873,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.5.0
+// end of KinState screen 0.6.0

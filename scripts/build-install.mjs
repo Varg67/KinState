@@ -124,7 +124,7 @@ ${step.message}
 | \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your own mood …\` | a leitura do mood, a cada 15 minutos |
 | \`[DIRECTIVE — OUT OF CHARACTER] Your previous reply … could not be used\` | a primeira resposta veio em roleplay, e o app perguntou de novo |
 | \`Told your Kin: [body, 9:05 PM] Hunger: hungry (34) …\` | uma nota do corpo (\`--key body --ttl 3\`) |
-| \`Told your Kin: [cycle] PMS (day 25 of 28).\` | uma nota do ciclo (\`--key cycle --ttl 24\`) |
+| \`Told your Kin: [cycle] Period due in a few days.\` | uma nota do ciclo (\`--key cycle --ttl 6\`), renovada antes de vencer enquanto vale |
 | \`Waiting for the first activation.\` | o início a cada 15 minutos, sem nada para fazer (não pergunta nada ao Kin) |
 | \`Another update of this Kin was saved meanwhile.\` | duas execuções ao mesmo tempo: a sua ação ganhou |
 

@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 6 · 30 nov 2026** · o código é o KinState 0.5.0 (https://github.com/Varg67/KinState)
+**Versão 7 · 30 nov 2026** · o código é o KinState 0.6.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -38,12 +38,26 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O sono, durante o acompanhamento, vem da **agenda da ficha** (`sleepFrom`–`sleepTo`) | 2.5, 6.3 | Feito no código |
 | O motor guarda os valores **com decimais**; a tela mostra o número inteiro | 2.5, 12.3 | Feito no código |
 | Nota do corpo: chave `body`, prazo de **3 h**, renovada 30 min antes de vencer; lista **tudo** o que está fora do OK | 4.3 | Feito no código |
-| Nota do ciclo: chave `cycle`, prazo de 24 h, na troca de fase e uma vez por dia | 4.3, 8 | Feito no código |
+| Nota do ciclo: chave `cycle`, prazo de 24 h, na troca de fase e uma vez por dia (na Fase 3b: prazo de 6 h, seção 8.5) | 4.3, 8 | Feito no código |
 | Na conversão inicial, as horas do `Main sleep` contam pela taxa do sono em todas as necessidades | 5, 6 | Feito no código |
 | O café dá +10 de Energia só se veio **depois** de acordar | 6.2, 6.3 | Feito no código |
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.5 O que mudou na versão 7 (KinState 0.6.0, Fase 3b: ciclo e gravidez)
+
+O ciclo deixa de ser um módulo fixo do calendário e vira um estado que evolui na virada do dia. O detalhe está na seção 8 e em `docs/mudancas-fase3b.md`.
+
+| Mudança | Status |
+|---|---|
+| Ciclo persistido em `status.json` (`engine.cycleState`), semeado por `lastPeriod` e `cycleLength` da ficha; editar um dos dois recomeça dali, exceto durante uma gravidez ou pós-parto | Feito |
+| Flutuação de ±1–2 dias por ciclo (nenhuma na pílula) e atraso de 1–3 dias por estresse antes da ovulação | Feito |
+| Menstruação em dias fortes (1–2) e leves (3–5), cólica por intensidade de sintomas, reação da libido, TPM com peso no Mental | Feito |
+| Campos novos na ficha: sintomas, libido na menstruação, contracepção (none / pill / iud; o antigo `pill: true` vira `pill`), gravidez possível | Feito |
+| Concepção em dois estágios (ciclo viável × momento × contracepção), só por um evento de intimidade com proteção informada | Feito (chamada pela Fase 4) |
+| Gravidez: nunca contada na concepção; atraso primeiro; contada por teste em cena ou 21 dias de atraso; trimestres; parto aos 280 dias; 42 dias de pós-parto | Feito |
+| Nota `[cycle]` no plano B (`--ttl 6`, sem lápide, renovação não conta) | Feito |
 
 ### 0.4 O que mudou na versão 6 (KinState 0.5.0, Fase 3a)
 
@@ -255,7 +269,7 @@ A v1 supunha que o app "acorda" quando chega uma mensagem. O Clotheskin, já tes
 
 - Se alguma faixa mudou, sai um `kin tell` por tema (`body`, `health`, `cycle`, `away`). A nota é renovada antes do prazo vencer, como o Clotheskin faz com a roupa.
 - **Como está no código (0.2.0):** ainda não se sabe se uma nota nova com a mesma `--key` substitui a anterior (seção 12.1). Por isso cada nota é completa: a do corpo lista **tudo** o que está fora do OK agora, não só o que mudou. Quando tudo volta ao OK depois de uma nota, sai `[body, 9:40 PM] Nothing pressing: every need is fine.`
-- **Prazos:** `body` dura 3 h, `health` 2 h, `cycle` 24 h; as três são renovadas 30 min antes de vencer, enquanto ainda houver algo a dizer. A renovação não conta no teto diário. O teto conta só a necessidade que **causou** a nota; uma necessidade no teto ainda aparece na nota que outra causou.
+- **Prazos:** `body` dura 3 h, `health` 2 h, `cycle` 6 h; as três são renovadas 30 min antes de vencer, enquanto ainda houver algo a dizer. A renovação não conta no teto diário. O teto conta só a necessidade que **causou** a nota; uma necessidade no teto ainda aparece na nota que outra causou.
 - Consequência: o Kin fica sabendo de uma mudança **até 15 minutos depois** dela. A UI diz isso ("At the 9:00 PM check") em vez de "with your message".
 - Custo: 96 execuções por dia, cada uma com uma leitura. Isso gasta créditos do usuário mesmo com o app pausado, e a UI precisa deixar claro.
 
@@ -441,7 +455,8 @@ Limite conhecido: o total de cochilos não diz quando eles aconteceram, e perto 
 | Fome abaixo de 15 | ×0,85 |
 | Café nas últimas 6 horas | ×0,85 |
 | Álcool na noite | ×0,85 |
-| Menstruação | ×0,9 |
+| Menstruação (dias 1–2) | ×0,9 (seção 8) |
+| 3º trimestre / pós-parto | ×0,85 / ×0,9 (seção 8.4) |
 
 Os multiplicadores se acumulam, com piso de 0,6. "Café" e "álcool" contam se o último café ou a última bebida alcoólica conhecida foi nas 6 horas antes de deitar. O traço **Sono leve** entra como mais um ×0,85.
 
@@ -480,7 +495,7 @@ Os multiplicadores se acumulam, com piso de 0,6. "Café" e "álcool" contam se o
 | Banho | Volta a 100 |
 | Rosto, dentes, mãos | +10 |
 | Suor (treino, calor, esforço) | −20 de uma vez, e o fato "suado" até o banho |
-| Menstruação | ×1,3 |
+| Menstruação | ×1,35 nos dias 1–2, ×1,15 nos dias 3–5 (seção 8) |
 
 **Linha do template:** `Last shower: ___ hours ago | Since then: mostly resting / ordinary activity / got sweaty`
 
@@ -546,7 +561,7 @@ O Desejo é um impulso do próprio Kin, e **não precisa ter o usuário como alv
 | Multiplicador | Efeito na perda |
 |---|---|
 | Janela fértil | ×1,4 |
-| Menstruação | ×0,8 |
+| Menstruação | reação da libido da ficha: ×0,7 (padrão), ×1, ×1,2 (seção 8.2) |
 | Energia abaixo de 30 | ×0,5 |
 | Doente | ×0,3 |
 | Atração pelo usuário (ficha) | ×0,8 a ×1,2, **só quando a relação com o usuário é romântica**; senão ×1,0 |
@@ -617,17 +632,61 @@ Pra versão completa: doenças crônicas, lesões, emergências, complicações 
 
 ## 8. Ciclo menstrual e fertilidade
 
-Só existe se a ficha disser que o Kin tem ciclo. Tudo é calculado a partir do calendário real.
+Só existe se a ficha disser que o Kin tem ciclo e der o início da última menstruação. Base: Subsistema 1 da especificação de refinamento (C1) e o modelo calibrado do Agente 3 (`docs/specs-and-audits/audit/agent3/test_subsystems.mjs`). Código: `src/core/cycle.js`.
 
-| Fase (ciclo de 28 dias) | Dias | Efeitos | Fato |
+### 8.1 O estado do ciclo
+
+- **A ficha é só a semente.** `lastPeriod` e `cycleLength` dizem onde o ciclo começa; dali em diante o ciclo evolui num estado guardado pela execução em `status.json` (`engine.cycleState`: início do ciclo atual, flutuação, atraso por estresse, início da janela fértil, se o ciclo é viável, gravidez, parto, pós-parto). A execução nunca grava em `settings.json` (um escritor por arquivo). Se a pessoa muda `lastPeriod` ou `cycleLength`, o ciclo recomeça desse ponto, **exceto durante uma gravidez ou um pós-parto**: aí só a semente é atualizada e nada termina (o ciclo recomeça do zero quando o pós-parto acaba). Desligar o ciclo ou apagar a data também não termina uma gravidez: ela fica guardada em silêncio (sem notas nem efeitos) até o ciclo voltar, mas as datas dela continuam andando (parto, pós-parto, fim do pós-parto). O atraso e os 21 dias contam pela duração esperada quando a gravidez começou: editar `cycleLength` depois não muda nada. A tela da ficha avisa isso, junto das datas e do ciclo, e junto de "Pregnancy can happen".
+- **Cada ciclo sorteia** (determinístico, `kinId:primeiro dia do ciclo:cycle`, sempre os dois sorteios na mesma ordem): a flutuação (−2 a 10 %, −1 a 25 %, 0 a 30 %, +1 a 25 %, +2 a 10 %; nenhuma na pílula) e se o ciclo é viável (estágio 1 da concepção: `0,30 × fertilidade × idade`, entre 0,01 e 0,55; fertilidade lower 0,5 · usual 1 · higher 1,35; idade < 30 ×1,1, < 35 ×1, < 38 ×0,75, ≤ 40 ×0,5, ≤ 44 ×0,2, depois ×0,03). Um ciclo que só é alcançado depois (uma semente antiga, dias fora) sorteia o mesmo que teria sorteado no seu dia.
+- **Duração:** `cycleLength + flutuação` (entre 21 e 40), ovulação 14 dias antes do fim, mais o atraso por estresse.
+- **Atraso por estresse** (na virada do dia, depois da saúde, fora da pílula; vale para o dia que terminou, no ciclo que o continha, se esse dia era antes da ovulação): +1 por dia de doença forte (gripe, ou resfriado / estômago no pico, na meia-noite ou sorteado nela) ou de déficit alimentar forte (com refeições registradas); +0,5 por dia de exaustão (noite principal abaixo de 5 h, ou treino em excesso nas últimas 72 h). Teto de 3 dias; arredonda (meio dia já conta 1).
+- **A janela fértil não pisca:** uma vez começada, fica começada; um atraso posterior a estica em vez de quebrá-la.
+- Só anda pra frente; uma data salva muito no futuro (arquivo danificado) não é acreditada. A projeção da tela (`nextChanges`) e uma simulação sem Kin não sorteiam nem salvam nada (leem os próximos ciclos na duração da ficha).
+
+### 8.2 Fases e efeitos
+
+| Fase | Dias | Efeitos | Nota `[cycle]` |
 |---|---|---|---|
-| Menstruação | 1 a 5 | Energia ×1,2, Higiene ×1,3, Desejo ×0,8 | "menstruada, dia N" |
-| Janela fértil | ~10 a 16 | Fertilidade alta, Desejo ×1,4 | "período fértil" |
-| TPM | últimos ~5 dias | Fome ×1,2 | "em TPM" |
+| Menstruação forte | 1–2 | Energia ×1,25, Higiene ×1,35, sono ×0,9; cólica (moderate +0,15 / intense +0,30 no fator corporal do Mental; mild sem cólica); Desejo × reação da libido | `Period, day 1: heavy flow, cramps.` (`strong cramps` em intense) |
+| Menstruação leve | 3–5 | Energia ×1,10, Higiene ×1,15, sem cólica; Desejo × reação da libido | `Period, day 4: lighter flow.` |
+| Janela fértil | ovulação −4 a +2 (não antes do dia 6) | Desejo ×1,4 | `Mid-cycle: fertile days on the calendar.` |
+| TPM | últimos 5 dias | Fome ×1,2, Mental +0,10 (+0,20 em intense) | `Period due in a few days.` |
+| Atraso | passou de `cycleLength` | os da TPM, se ainda nela | `Period is N days late.` |
 
-- A ovulação fica uns 14 dias antes do fim do ciclo.
-- **Pílula:** pausa o ciclo e leva a fertilidade quase a zero. Pode falhar (taxa a definir).
-- **Gravidez:** na weak, só a chance (decisão pendente).
+- **Reação da libido na menstruação:** drops ×0,7 (padrão) · neutral ×1 · rises ×1,2.
+- **Pílula:** sem flutuação, sem atraso por estresse, sem janela fértil; os sintomas da menstruação e da TPM pela metade (a distância de cada multiplicador até 1, a cólica e o peso da TPM). A menstruação (de privação) continua.
+- **DIU / implante:** ciclo normal, concepção quase impossível.
+- Os efeitos entram no mesmo mecanismo de taxa e aparecem na lista de fatores da tela ("Period (heavy days) × 1.25"); a cólica e a TPM entram no "Bodily strain" do Mental.
+
+### 8.3 Concepção (só com `pregnancyEnabled`)
+
+- **Só por um evento de intimidade em cena com a proteção informada** (`protected: true | false`), lido na Fase 4: `applySceneEvents` (com `kinId` e `tz`) chama `recordIntimacy`. Sem a informação, ou sem a gravidez ligada, nada acontece. Hoje nada chama isso.
+- **Estágio 2:** chance = momento × contracepção. Momento (dia − ovulação): −4 0,15 · −3 0,35 · −2 0,65 · −1 0,75 · 0 0,60 · +1 0,20 · +2 0,05. Contracepção: sem nada 1 · camisinha (`protected`) 0,02 · pílula 0,003 · pílula esquecida 0,15 · DIU 0,0008.
+- **Um sorteio por Kin e dia** (`kinId:dia:cycle-conception`): uma segunda vez no mesmo dia não dá chance nova. A leitura de uma cena só consulta a posição do ciclo: não avança o dia processado, então a virada seguinte não perde o atraso por estresse nem o sorteio do dia.
+- **A pílula nunca falha sozinha:** `pill_missed` só vale quando a cena disser que uma pílula foi esquecida (Fase 4). A camisinha não é opção da ficha: é de cada cena.
+- **Calibração** (Monte Carlo pelo próprio módulo, idade 28, fertilidade usual): dia sim, dia não na janela ≈ 29 % por ciclo; todo dia de −4 a +1 ≈ 32 % (o modelo do Agente 3 dá 32,9 %, dentro do intervalo 25–35 % dele); um ato no pico ≈ 21 %; com camisinha ≈ 1,5 %; pílula ≈ 0,3 %; DIU < 0,1 %.
+
+### 8.4 Gravidez, parto e pós-parto
+
+- **Nunca contada na concepção.** O ciclo pausa, mas enquanto não for contada e não houver atraso, o Kin vê exatamente o ciclo sem gravidez (a janela fértil continua, com a nota e o Desejo ×1,4; depois a TPM). Atrasada e antes da 5ª semana, pesa como uma menstruação atrasada (os efeitos da TPM).
+- **1º sinal:** a data esperada passa → `[cycle] Period is N days late.` A partir da 5ª semana (dia 35 desde a DUM efetiva), `; some queasiness and tiredness lately` e os efeitos do 1º trimestre pela metade.
+- **Contada** só depois de um teste em cena (`recordPregnancyTest`, evento `pregnancy_test`, Fase 4) ou de 21 dias de atraso: `[cycle] Pregnant, week 8 (first trimester): tiredness, morning nausea, frequent bathroom trips.`
+- **DUM efetiva** = ovulação − 13 dias. **Trimestres:** 1º até o dia 90 (Energia ×1,3, Bexiga ×1,25, enjoo matinal: Fome ×0,7 das 5 h às 11 h em metade dos dias, sorteado por dia), 2º até o dia 188 (Energia ×1,1, Fome ×1,15), 3º depois (Energia ×1,35, Bexiga ×1,5, sono ×0,85).
+- **Parto** no dia 280: `[cycle] Contractions have started.` Só isso; o roleplay conduz o resto. O app nunca decide nada sobre o bebê, e não há mecânica de perda gestacional.
+- **Pós-parto:** 42 dias, sem menstruação, efeitos leves (Energia ×1,2, Desejo ×0,5, sono ×0,9): `[cycle] Postpartum, week 3 of 6: recovering after giving birth, no period yet.` Depois o ciclo recomeça com um dia 1 novo.
+- **Só desligar `pregnancyEnabled`** apaga uma gravidez ou pós-parto em curso: um ciclo novo começa no dia em que uma execução vê a mudança (o dia da própria execução, não os dias repassados de um intervalo). Até lá, a gravidez é lida como está.
+- **A tela** é para a pessoa: mostra a gravidez ainda não contada, marcada "not known to the Kin yet".
+
+### 8.5 A nota `[cycle]`
+
+`kin tell --key cycle --ttl 6` (plano B, sem lápide): sai quando as palavras mudam e de novo 30 min antes de vencer enquanto valem; a renovação não conta em `tellsToday`. Fora de qualquer fase nada sai: a última nota vence sozinha. Palavras fixas, só fatos do corpo ou do calendário. Ordem: body → health → cycle; segue `tellBody`.
+
+### 8.6 Fica para depois
+
+- Fase 4 (leitura do chat): os eventos de intimidade com proteção, pílula esquecida, teste de gravidez; alívio da cólica por remédio, bolsa quente ou repouso (4–6 h).
+- 3c: a gravidez pausar o julgamento de peso do Físico (seção 12.2 da especificação de refinamento).
+- 3d: cuidado em atraso / gravidez pesando ×1,4 em Relações.
+- Escolhas minhas onde a especificação não dizia: a frase de cada fase, o pós-parto (efeitos e nota semanal), os efeitos do início da gravidez antes de contar (metade do 1º trimestre, da 5ª semana), o enjoo em metade das manhãs, exaustão como noite < 5 h ou treino em excesso, e a menstruação de privação na pílula.
 
 ---
 
@@ -754,7 +813,8 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 | Longe do usuário (fiel / aberta / solteiro) | Desejo fora da tela |
 | Imunidade (fraca / normal / forte) | Saúde |
 | Alergias | Saúde |
-| Ciclo (tem? duração, início da última menstruação, pílula, fertilidade) | Ciclo |
+| Ciclo (tem? duração, início da última menstruação, sintomas, libido na menstruação, contracepção) | Ciclo (seção 8) |
+| Gravidez possível (desligada por padrão) e fertilidade | Ciclo (seção 8.3) |
 | Acidente da Bexiga (liga / desliga) | Bexiga |
 | Contar ao Kin quando o corpo muda (liga / desliga) | Envio |
 
@@ -777,9 +837,9 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 
 1. O motor de autonomia entra na weak ou numa segunda etapa?
 2. Doenças bacterianas entram na weak?
-3. Gravidez: só a chance na weak?
+3. ~~Gravidez: só a chance na weak?~~ Decidido: gravidez completa e opcional (seção 8.4).
 4. O acidente da Bexiga fica desligado? (Hoje: desligado por padrão.)
-5. Qual é a taxa de falha da pílula?
+5. ~~Qual é a taxa de falha da pílula?~~ Decidido: nunca falha sozinha; 0,003 por ato e 0,15 com pílula esquecida, só quando a cena disser (seção 8.3).
 6. As propostas da seção 0: `Last full meal`, Diversão fora da pergunta inicial, explicação da Energia, bônus do café escalonado, contrato com o Planner.
 7. Formato das perguntas: linhas (como está) ou diretiva + JSON (como o Clotheskin e o Mood)? **No código (0.2.0):** a primeira ativação em linhas, o mood em JSON. Falta o teste da seção 5.5 com Kins de verdade.
 8. ~~A estratégia de envio por agendamento~~ Decidido: 15 minutos fixos na weak (seção 4.3).

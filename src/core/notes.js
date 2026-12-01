@@ -1,17 +1,18 @@
 // What KinState tells the Kin: only facts that depend on time passed and are about the body or the world. Never the mood.
 // One note per theme, sent with `kin tell --key <theme> --ttl <hours>`:
 //   [body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34, last ate 4 h ago)
-//   [cycle] PMS (day 25 of 28).
+//   [cycle] Period, day 1: heavy flow, cramps.
 //   [health] A cold (day 2 of 4), at its peak: runny nose, blocked nose, sneezing, low energy.
 // Pure: no Node.
-import { NEEDS, CYCLE_PHASES, CONDITIONS, isCondition, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
+import { NEEDS, CONDITIONS, isCondition, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
 import { isHungover, interactionPhase } from './engine.js';
 import { clockText } from './time.js';
 
 export const BODY_KEY = 'body';
 export const BODY_TTL_HOURS = 3;
+/** Plan B (no tombstones): short, and sent again while it still holds, so a phase that ended lapses within 6 h. */
 export const CYCLE_KEY = 'cycle';
-export const CYCLE_TTL_HOURS = 24;
+export const CYCLE_TTL_HOURS = 6;
 /** Short, and sent again while still ill, so a cured illness lapses within 2 h without a clearing note. */
 export const HEALTH_KEY = 'health';
 export const HEALTH_TTL_HOURS = 2;
@@ -245,21 +246,60 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz })
   };
 }
 
+const TRIMESTER_WORDS = ['', 'first', 'second', 'third'];
+/** What each trimester does to the body, in fixed words (spec C1.4). */
+export const PREGNANCY_SYMPTOMS = [
+  '',
+  'tiredness, morning nausea, frequent bathroom trips',
+  'steadier energy, a bigger appetite',
+  'a heavy belly, tires quickly, frequent bathroom trips, harder to sleep well',
+];
+
 /**
- * The cycle note to send now, or null: when the phase changes, and once a day while in a phase (the day moves on).
- * @param {{ cycle: { phase: string, day: number, length: number }|null, note: { phase: string, at: string }|null, now: Date }} input
- * @returns {{ text: string, phase: string }|null}
+ * The [cycle] note's words for the cycle now, or null when there is nothing to tell (no phase, or a cycle that is
+ * off). Fixed words only, facts about the body or the calendar; the fertile days are a calendar reference, a
+ * pregnancy is only named once it is told (a test in a scene, or 21 days late), and labor is only that it started.
+ * @param {import('./state.js').CycleEntry|null} cycle
+ */
+export function cycleText(cycle) {
+  if (!cycle) return null;
+  const days = (n) => `${n} day${n === 1 ? '' : 's'}`;
+  switch (cycle.phase) {
+    case 'period': {
+      if (cycle.flow !== 'heavy') return `[cycle] Period, day ${cycle.day}: lighter flow.`;
+      const cramps = cycle.cramps === 2 ? ', strong cramps' : cycle.cramps === 1 ? ', cramps' : '';
+      return `[cycle] Period, day ${cycle.day}: heavy flow${cramps}.`;
+    }
+    case 'fertile': return '[cycle] Mid-cycle: fertile days on the calendar.';
+    case 'pms': return '[cycle] Period due in a few days.';
+    case 'late': {
+      const signs = cycle.pregnancy && cycle.pregnancy.week >= 5 ? '; some queasiness and tiredness lately' : '';
+      return `[cycle] Period is ${days(cycle.late)} late${signs}.`;
+    }
+    case 'pregnant': {
+      const p = cycle.pregnancy;
+      if (!p || !p.told) return null;
+      return `[cycle] Pregnant, week ${p.week} (${TRIMESTER_WORDS[p.trimester]} trimester): ${PREGNANCY_SYMPTOMS[p.trimester]}.`;
+    }
+    case 'labor': return '[cycle] Contractions have started.';
+    case 'postpartum': return `[cycle] Postpartum, week ${cycle.postpartumWeek} of 6: recovering after giving birth, no period yet.`;
+    default: return null;
+  }
+}
+
+/**
+ * The cycle note to send now, or null: when its words change, and again 30 min before the 6 h ttl runs out while it
+ * still holds. Nothing in no phase: the last note lapses by itself (no tombstone).
+ * `changed` is false for a renewal of the same note (it does not count as a new note in tellsToday).
+ * @param {{ cycle: import('./state.js').CycleEntry|null, note: { key: string, at: string }|null, now: Date }} input
+ * @returns {{ text: string, key: string, changed: boolean }|null}
  */
 export function cycleNote({ cycle, note, now }) {
-  if (!cycle) return null;
-  const changed = note ? note.phase !== cycle.phase : cycle.phase !== 'none';
-  const renew = Boolean(note) && cycle.phase !== 'none' && older(note.at, now, CYCLE_TTL_HOURS);
-  if (!changed && !renew) return null;
-  const day = `day ${cycle.day} of ${cycle.length}`;
-  const text = cycle.phase === 'none'
-    ? `[cycle] No period, PMS or fertile window now (${day}).`
-    : `[cycle] ${CYCLE_PHASES[cycle.phase]} (${day}).`;
-  return { text, phase: cycle.phase };
+  const text = cycleText(cycle);
+  if (!text) return null;
+  const changed = !note || note.key !== text;
+  if (!changed && !older(note.at, now, CYCLE_TTL_HOURS)) return null;
+  return { text, key: text, changed };
 }
 
 /** Objective physical symptoms only, in fixed words, by condition and stage. Never a feeling or a mood. */

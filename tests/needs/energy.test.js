@@ -30,7 +30,11 @@ test('energy rateOf awake: each multiplier by hand', () => {
   approx(assert, r({}, { health: { condition: 'flu', stage: 'start' } }), 6.5, 1e-9);
   approx(assert, r({}, { health: { condition: 'allergy', stage: 'peak' } }), 6, 1e-9);
   approx(assert, r({}, { health: { condition: 'headache', stage: 'peak' } }), 5.75, 1e-9);
-  approx(assert, r({}, { phase: 'period' }), 6, 1e-9);
+  approx(assert, r({}, { phase: 'period' }), 6.25, 1e-9, 'the heavy days: × 1.25');
+  approx(assert, r({}, { phase: 'period_light' }), 5.5, 1e-9, 'the light days: × 1.10');
+  approx(assert, r({ contraception: 'pill' }, { phase: 'period_heavy' }), 5.625, 1e-9, 'the pill halves the symptoms');
+  approx(assert, r({}, { phase: 't1' }), 6.5, 1e-9);
+  approx(assert, r({}, { phase: 't3' }), 6.75, 1e-9);
 });
 
 test('energy rateOf: ceiling 11, then the caffeine crash is added on top; asleep gain × quality', () => {

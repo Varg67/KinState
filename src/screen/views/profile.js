@@ -18,6 +18,9 @@ const WORDS = {
   sleepTrait: { 'light-sleeper': 'Light sleeper', normal: 'Normal', 'deep-sleeper': 'Deep sleeper' },
   neatness: { relaxed: 'Relaxed', normal: 'Normal', neat: 'Neat' },
   immunity: { weak: 'Weak', normal: 'Normal', strong: 'Strong' },
+  symptoms: { mild: 'Mild', moderate: 'Moderate', intense: 'Intense' },
+  periodLibido: { drops: 'Drops', neutral: 'Neutral', rises: 'Rises' },
+  contraception: { none: 'None', pill: 'Pill', iud: 'IUD or implant' },
   fertility: { lower: 'Lower', usual: 'Usual', higher: 'Higher' },
   libido: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
   relation: { friend: 'Friend', partner: 'Partner', family: 'Family', other: 'Other' },
@@ -45,6 +48,41 @@ function checkRow(v, key, text, why, { disabled = false } = {}) {
   return h('label', { class: 'check' },
     h('input', { type: 'checkbox', 'data-key': `f-${key}`, checked: v.S.draft[key] || undefined, disabled: disabled || undefined, onChange: (ev) => v.store.setDraft({ [key]: ev.target.checked }, { render: true }) }),
     h('span', {}, text, why ? h('span', { class: 'why' }, ` · ${why}`) : null));
+}
+
+/**
+ * A pregnancy or postpartum under way (the run keeps it in status.json): editing the dates or turning the cycle off
+ * keeps it; only turning pregnancy off ends it. Fixed words.
+ */
+function heldWarning(v, kin, where) {
+  const held = v.store.entryOf(kin.id).cycleHeld;
+  if (!held) return null;
+  const what = held.kind === 'pregnancy' ? 'A pregnancy is under way' : `${kin.name} is in the weeks after giving birth`;
+  const text = where === 'off'
+    ? (held.kind === 'pregnancy' ? 'Turning this off ends the pregnancy under way.' : 'Turning this off ends the weeks after the birth and starts a new cycle.')
+    : `${what}. Changing the dates or turning the cycle off won’t end it; the cycle starts again after the weeks that follow the birth.`;
+  return h('p', { class: 'help', 'data-testid': `held-${where}` }, icon('alert', { size: 14 }), ` ${text}`);
+}
+
+/** The cycle's fields, shown only with the cycle on; fertility only when a pregnancy can happen. */
+function cycleFields(v, kin, d) {
+  return [
+    h('div', { class: 'pair' },
+      h('div', {}, h('label', { class: 'label', for: 'f-cycleLength' }, 'Cycle length (days)'),
+        h('input', { id: 'f-cycleLength', class: 'text-input', type: 'number', min: 21, max: 40, value: String(d.cycleLength), 'data-key': 'f-cycleLength', onChange: (ev) => v.store.setDraft({ cycleLength: Number(ev.target.value) }) })),
+      h('div', {}, h('label', { class: 'label', for: 'f-lastPeriod' }, 'Last period began'),
+        h('input', { id: 'f-lastPeriod', class: 'text-input', type: 'date', value: d.lastPeriod || '', 'data-key': 'f-lastPeriod', onChange: (ev) => v.store.setDraft({ lastPeriod: ev.target.value || null }) }))),
+    // While a pregnancy or postpartum is under way, the dates do not restart anything (the warning above says so).
+    v.store.entryOf(kin.id).cycleHeld
+      ? h('p', { class: 'help', 'data-testid': 'cycle-dates-help' }, 'Where the cycle starts. Each cycle then runs a day or two shorter or longer on its own.')
+      : h('p', { class: 'help', 'data-testid': 'cycle-dates-help' }, 'Where the cycle starts. Each cycle then runs a day or two shorter or longer on its own; changing either starts it again from here.'),
+    choice(v, 'symptoms', 'Period symptoms', 'Cramps on the first days, and how much PMS weighs.'),
+    choice(v, 'periodLibido', 'Desire during the period'),
+    choice(v, 'contraception', 'Contraception', 'The pill keeps the cycle regular, with no fertile days and milder symptoms. A condom is for each scene.'),
+    checkRow(v, 'pregnancyEnabled', 'Pregnancy can happen', `off by default; ${kin.name} is told only after a test or a long delay`),
+    heldWarning(v, kin, 'off'),
+    d.pregnancyEnabled ? choice(v, 'fertility', 'Fertility') : null,
+  ];
 }
 
 /** `v` is the view: { S, store, ui, now, tz }. */
@@ -83,13 +121,8 @@ export function renderProfile(v, kin) {
 
         h('h2', { class: 'form-section' }, 'Cycle'),
         checkRow(v, 'cycle', `${kin.name} has a menstrual cycle`),
-        h('div', { class: 'pair' },
-          h('div', {}, h('label', { class: 'label', for: 'f-cycleLength' }, 'Cycle length (days)'),
-            h('input', { id: 'f-cycleLength', class: 'text-input', type: 'number', min: 21, max: 40, value: String(d.cycleLength), disabled: !d.cycle || undefined, 'data-key': 'f-cycleLength', onChange: (ev) => v.store.setDraft({ cycleLength: Number(ev.target.value) }) })),
-          h('div', {}, h('label', { class: 'label', for: 'f-lastPeriod' }, 'Last period began'),
-            h('input', { id: 'f-lastPeriod', class: 'text-input', type: 'date', value: d.lastPeriod || '', disabled: !d.cycle || undefined, 'data-key': 'f-lastPeriod', onChange: (ev) => v.store.setDraft({ lastPeriod: ev.target.value || null }) }))),
-        checkRow(v, 'pill', 'Takes the pill', 'pauses the cycle; it can still fail', { disabled: !d.cycle }),
-        choice(v, 'fertility', 'Fertility'),
+        heldWarning(v, kin, 'dates'),
+        ...(d.cycle ? cycleFields(v, kin, d) : []),
 
         h('h2', { class: 'form-section' }, 'Desire and relationships'),
         choice(v, 'libido', 'Libido', 'None turns Desire off.'),

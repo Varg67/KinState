@@ -38,13 +38,19 @@ test('mentalBodyFactor: every additive term, then the smooth curve toward 1.9', 
   approx(assert, f({ desire: 14 }), mBody(0.15), 1e-9);
   approx(assert, f({}, { health: { condition: 'headache', stage: 'start' } }), mBody(0.175), 1e-9);
   approx(assert, f({}, { phase: 'pms' }), mBody(0.1), 1e-9);
+  approx(assert, f({}, { phase: 'pms', profile: { symptoms: 'intense' } }), mBody(0.2), 1e-9);
+  approx(assert, f({}, { phase: 'period_heavy' }), mBody(0.15), 1e-9, 'cramps, moderate');
+  approx(assert, f({}, { phase: 'period_heavy', profile: { symptoms: 'intense' } }), mBody(0.3), 1e-9, 'strong cramps');
+  approx(assert, f({}, { phase: 'period_heavy', profile: { symptoms: 'mild' } }), 1, 1e-9, 'no cramps');
+  approx(assert, f({}, { phase: 'period_light' }), 1, 1e-9, 'no cramps on the light days');
+  approx(assert, f({}, { phase: 'period_heavy', profile: { symptoms: 'intense', contraception: 'pill' } }), mBody(0.15), 1e-9, 'the pill halves them');
   approx(assert, mentalBodyFactor({ values: {}, state: eng({ alcoholUnits: 2 }) }, 0), mBody(0.3), 1e-9);
   approx(assert, f({ bladder: 1, energy: 1, hunger: 1, thirst: 1, solitude: 1 }), mBody(1.45), 1e-9);
   assert.ok(f({ bladder: 1, energy: 1, hunger: 1, thirst: 1, solitude: 1 }) < 1.9);
 });
 
 test('mental rateOf: strain multiplies, the ceiling 14 holds, quiet rest divides, asleep +10 × q', () => {
-  approx(assert, r({}, { values: { energy: 20 }, phase: 'period' }), -r2(3.5 * mBody(0.4)), 1e-9);
+  approx(assert, r({}, { values: { energy: 20 }, phase: 'period' }), -r2(3.5 * mBody(0.45)), 1e-9);
   approx(assert, r({ cognitiveResilience: 'sensitive' }, { values: { energy: 1, bladder: 1, hunger: 1 }, state: eng({ cognitiveMode: 'intense_strain' }) }), -r2(3.5 * 1.2 * 1.8 * mBody(0.95)), 1e-9);
   approx(assert, r({}, { state: eng({ cognitiveMode: 'quiet_rest' }) }), 8, 1e-9);
   approx(assert, r({}, { state: eng({ cognitiveMode: 'quiet_rest' }), values: { energy: 20, hygiene: 10, desire: 10, social: 10, fun: 10 } }), r2(8 / mBody(0.85)), 1e-9, '8 / strain');

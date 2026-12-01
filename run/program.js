@@ -8,7 +8,7 @@ import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
 import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildMoodQuestion, buildCorrection } from '../src/core/prompts.js';
 import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readMood } from '../src/core/mood.js';
-import { bodyNote, cycleNote, healthNote, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS } from '../src/core/notes.js';
+import { bodyNote, cycleNote, cycleText, healthNote, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS } from '../src/core/notes.js';
 import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking } from '../src/core/tracker.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
@@ -150,8 +150,10 @@ async function tellNotes(ctx, who, entry, now) {
   const body = bodyNote({ needs: entry.needs, note: engine.bodyNote, bladderToldAt: engine.bladderToldAt, engine, now, tz: ctx.tz });
   const health = healthNote({ health: entry.health, note: engine.healthNote, now });
   const cycle = cycleNote({ cycle: entry.cycle, note: engine.cycleNote, now });
-  // Healthy again: the last health note is forgotten (it lapses by itself), so the next illness is told at once.
+  // Healthy again, or out of any cycle phase: the last note is forgotten (it lapses by itself), so the next one is
+  // told at once.
   let e = !entry.health && engine.healthNote ? { ...entry, engine: { ...engine, healthNote: null } } : entry;
+  if (!cycle && engine.cycleNote && !cycleText(entry.cycle)) e = { ...e, engine: { .../** @type {any} */ (e.engine), cycleNote: null } };
   if (!body && !cycle && !health) return e;
   const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
   if (!settings.ok || !settings.value.tellBody) return e;
@@ -186,7 +188,7 @@ async function tellNotes(ctx, who, entry, now) {
     e = { ...e, tellsToday: e.tellsToday + (health.changed ? 1 : 0), engine: { .../** @type {any} */ (e.engine), healthNote: { key: health.key, at: now.toISOString() } } };
   }
   if (cycle && await tell(ctx, who, cycle.text, CYCLE_KEY, CYCLE_TTL_HOURS)) {
-    e = { ...e, tellsToday: e.tellsToday + 1, engine: { .../** @type {any} */ (e.engine), cycleNote: { phase: cycle.phase, at: now.toISOString() } } };
+    e = { ...e, tellsToday: e.tellsToday + (cycle.changed ? 1 : 0), engine: { .../** @type {any} */ (e.engine), cycleNote: { key: cycle.key, at: now.toISOString() } } };
   }
   return e;
 }

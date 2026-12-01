@@ -60,13 +60,13 @@ test('back to fine after a note: the Kin hears that nothing is pressing, even if
   assert.equal(bodyNote({ needs: { hunger: need(80) }, note: null, bladderToldAt: null, now: NOW, tz: TZ }), null);
 });
 
-test('the cycle: a note when the phase changes, renewed once a day while in a phase', () => {
-  const pms = { phase: 'pms', day: 25, length: 28 };
-  assert.deepEqual(cycleNote({ cycle: pms, note: null, now: NOW }), { text: '[cycle] PMS (day 25 of 28).', phase: 'pms' });
-  assert.equal(cycleNote({ cycle: pms, note: { phase: 'pms', at: minutesBefore(600) }, now: NOW }), null);
-  assert.ok(cycleNote({ cycle: pms, note: { phase: 'pms', at: minutesBefore(24 * 60 - 20) }, now: NOW }));
+test('the cycle: a note when its words change, renewed 30 min before the 6 h ttl, nothing out of a phase', () => {
+  const pms = { phase: 'pms', day: 25, length: 28, late: 0 };
+  assert.deepEqual(cycleNote({ cycle: pms, note: null, now: NOW }), { text: '[cycle] Period due in a few days.', key: '[cycle] Period due in a few days.', changed: true });
+  assert.equal(cycleNote({ cycle: pms, note: { key: '[cycle] Period due in a few days.', at: minutesBefore(300) }, now: NOW }), null);
+  assert.deepEqual(cycleNote({ cycle: pms, note: { key: '[cycle] Period due in a few days.', at: minutesBefore(6 * 60 - 20) }, now: NOW }).changed, false);
   assert.equal(cycleNote({ cycle: { phase: 'none', day: 8, length: 28 }, note: null, now: NOW }), null);
-  assert.equal(cycleNote({ cycle: { phase: 'none', day: 8, length: 28 }, note: { phase: 'period', at: minutesBefore(60) }, now: NOW }).text, '[cycle] No period, PMS or fertile window now (day 8 of 28).');
+  assert.equal(cycleNote({ cycle: { phase: 'none', day: 8, length: 28 }, note: { key: 'x', at: minutesBefore(60) }, now: NOW }), null, 'no tombstone');
   assert.equal(cycleNote({ cycle: null, note: null, now: NOW }), null);
 });
 

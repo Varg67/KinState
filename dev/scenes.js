@@ -87,7 +87,7 @@ function roughDay(now) {
       }),
     },
     health: { condition: 'cold', day: 2, days: 4, stage: 'peak' },
-    cycle: { phase: 'pms', day: 25, length: 28 },
+    cycle: { phase: 'pms', day: 25, length: 28, late: 0, flow: null, cramps: 0, pregnancy: null, postpartumWeek: null },
     mood: { mood: 'irritated', intensity: 6, about: 'someone else', cause: 'my sister cancelled our lunch again', at: t.ago(40) },
     away: {
       from: t.ago(1255), to: t.ago(145), toldAt: t.ago(140),

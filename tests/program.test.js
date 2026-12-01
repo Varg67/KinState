@@ -75,10 +75,11 @@ test('Start tracking: answers become the 10 needs, Kin gets factual [body] with 
   });
   assert.equal(e.needs.hunger.rate, 12, 'PMS: 10 × 1.2');
   assert.equal(e.needs.hunger.recent[0].what, 'Pasta with chicken · normal');
-  assert.deepEqual(e.cycle, { phase: 'pms', day: 25, length: 28 });
+  assert.deepEqual(e.cycle, { phase: 'pms', day: 25, length: 28, late: 0, flow: null, cramps: 0, pregnancy: null, postpartumWeek: null });
+  assert.equal(e.engine.cycleState.start, '2026-11-04', 'the evolving cycle is seeded from the profile, in status.json');
   assert.deepEqual(fake.tells().map((t) => [t[1], t[2].key, t[2].ttl]), [
     ['[body, 9:10 PM] Hygiene: needs a shower (31, last showered 26 h ago)', 'body', 3],
-    ['[cycle] PMS (day 25 of 28).', 'cycle', 24],
+    ['[cycle] Period due in a few days.', 'cycle', 6],
   ]);
   assert.deepEqual(e.needs.hygiene.told, { text: 'Needs a shower', at: '2026-11-29T00:10:00.000Z' });
   assert.equal(e.needs.hygiene.updatesToday, 1);
