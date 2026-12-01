@@ -7,7 +7,7 @@ Kin's mood, read from the Kin and shown to you as a mirror, never told back to i
 Based on The Sims 4 and some of its mods, and built on the structure and look of
 [Clotheskin](https://github.com/Varg67/Clotheskin).
 
-**Status: weak (test) version, 0.8.0.** The screen and the run both work: the first activation (one JSON question),
+**Status: weak (test) version, 0.9.0.** The screen and the run both work: the first activation (one JSON question),
 the ten needs over real time (sleep on the profile's schedule, alcohol, caffeine, work hours), health that comes and
 goes day by day, a menstrual cycle that drifts and an opt-in pregnancy, fitness and a body that change over weeks, a bond with the person that cools in absence and warms with talk, the notes to the Kin and the mood. **Not yet:** reading what the Kin eats, drinks or does in the chat (the refill functions exist and are tested,
 but the run does not call them yet, so the needs only go down); the Kin's day while you are away. The full design is in
@@ -31,8 +31,10 @@ Kindroid starts `node main.js` every 15 minutes and when the screen uses the act
 - `op: "start"` asks the first-activation question (minified JSON v2) and validates each key independently; any missing
   or invalid key is asked again, alone, once;
 - `op: "track"` turns the answers into the needs;
-- every 15 minutes, and `op: "read"`: the engine moves the needs on to now (5-minute steps, asleep or awake), tells the
-  Kin what changed (`kin tell --key body`, `--key cycle`), and reads its mood (`kin ask`).
+- every 15 minutes, and `op: "read"`: the engine moves the needs on to now (5-minute steps, asleep or awake); when a
+  scene read is due (every 15 min in an active chat, 30/60/90 min when idle, a light check every 2 h while the Kin
+  sleeps, always on Update status, never while paused) it asks Template 2 (`kin ask`: mood, contact, the last turn's
+  fingerprint), then tells the Kin what changed (`kin tell --key body|health|cycle|physical|relationships`).
 
 | Where | What |
 |---|---|

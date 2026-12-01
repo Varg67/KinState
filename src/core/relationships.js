@@ -123,6 +123,10 @@ export const NOISE_UNTRUST = 0.12;
 export const NOISE_TRUST = 0.08;
 export const NOISE_START = 0.05;
 export const STOP_SEEN_H = 1;
+/** Phase 4a: the chat's fingerprint and last_from_person disagreeing this many times (each this far apart) is doubted. */
+export const HASH_DOUBTED = 2;
+export const HASH_DOUBT_MAX = 4;
+export const HASH_CONFLICT_MIN = 15;
 /** "none", or an answer at the edge of the visible chat, dates an unknown contact this long before the reading. */
 export const CONTACT_EDGE_H = 48;
 /** A conversation's first contact counts as this much talk. */
@@ -199,6 +203,7 @@ export function createTarget({ id, name = '', type = 'acquaintance', duration = 
     id, name, type, duration, seedKey, seededAt: iso, seenAt: iso,
     ...seedValues(type, duration),
     ceiling: null, lastContactAt: null, contactReadAt: null, reading: null, pending: null, talk: null, lastCool: null, noise: null, untrusted: false, goodReading: null,
+    hashDoubt: 0, hashConflictAt: null,
     gainDay: null, affectionGain: 0, trustGain: 0,
     unresolvedHurt: null,
   };
@@ -336,7 +341,10 @@ function undoCooling(t, atMs) {
  * A confirmed message is talk: the time since the previous one when they are at most 60 min apart (one
  * conversation), else a conversation's start (15 min). Talk restores affection lost to absence (× the quality-time
  * love language, within the daily cap), never above where it was before the absence started.
- * @param {{ lastAt: string|null, readAt: string|null, none: boolean }|null} contact
+ * Phase 4a: a reading marked `same` (the chat's newest message unchanged since the read before) never starts a
+ * candidate nor confirms one by "just now": nobody wrote since that read. The fingerprint is only used this way, to
+ * refuse: a changed one proves nothing (a Kin can garble it), so it never confirms a message by itself.
+ * @param {{ lastAt: string|null, readAt: string|null, none: boolean, same?: boolean }|null} contact
  */
 export function absorbContact(rel, contact, { profile, tz }) {
   const r = copyRel(rel);
@@ -379,7 +387,11 @@ export function absorbContact(rel, contact, { profile, tz }) {
   // (the wrong one, then the return to the truth).
   const good = t.goodReading || null;
   const goodMsg = good ? ms(good.at) : NaN;
-  const slip = (stuck && hours > ACTIVE_H) || (Number.isFinite(goodMsg) && (lastMs < goodMsg - tol || (lastMs > goodMsg + tol && lastMs < ms(good.readAt) - tol)));
+  // Three readings in a row agreeing on the message (the chain) overrule the last good one: a reading off by the half
+  // hour of rounding, taken as good at the edge of the tolerance, would otherwise make every honest reading after it a
+  // slip (Phase 4a: the readings are hours apart when the chat is idle, so nothing corrects it in between).
+  const agreed = consistent && chain >= CHAIN_READINGS;
+  const slip = (stuck && hours > ACTIVE_H) || (!agreed && Number.isFinite(goodMsg) && (lastMs < goodMsg - tol || (lastMs > goodMsg + tol && lastMs < ms(good.readAt) - tol)));
   if (!slip) t.goodReading = { at: new Date(lastMs).toISOString(), readAt: contact.readAt };
   const noise = round((t.noise == null ? NOISE_START : t.noise) * (1 - NOISE_WEIGHT) + (slip ? NOISE_WEIGHT : 0), 6);
   t.noise = noise;
@@ -390,6 +402,7 @@ export function absorbContact(rel, contact, { profile, tz }) {
     return r;
   }
   t.contactReadAt = contact.readAt;
+  const refuse = hashRefuses(t, contact, { lastMs, readMs, prevNum, tol });
   if (t.untrusted) return r; // an unreliable Kin: its answers prove no message
   const proven = chain >= CHAIN_READINGS;
   if (Number.isFinite(L) && lastMs <= L + tol) { // the message already known (or older): no new one
@@ -398,9 +411,26 @@ export function absorbContact(rel, contact, { profile, tz }) {
     return r;
   }
   // An active chat: two readings in a row say "just now" (bounded by the conversation's credit).
-  const active = hours <= ACTIVE_H && prevNum && prevNum.hours <= ACTIVE_H && readMs - ms(prevNum.readAt) <= H;
+  // A reading whose chat fingerprint was seen before (`same`, Phase 4a) shows no new message from anyone, unless the
+  // fingerprint is in doubt (hashRefuses): it can confirm a candidate seen earlier or show the person stopped, never
+  // start or confirm a newer one.
+  const active = !refuse && hours <= ACTIVE_H && prevNum && prevNum.hours <= ACTIVE_H && readMs - ms(prevNum.readAt) <= H;
   if (active) {
     confirmMessage(t, pending && consistent ? ms(pending.at) : lastMs, { profile, tz });
+    return r;
+  }
+  // A conversation past its credit (a real chat longer than 2 h, or a misreporting Kin) does not move the last
+  // contact while it goes on. When three readings in a row agree its last message is an hour old, the person
+  // stopped: that message is a fact, the last contact catches up to it, and a new conversation can start. A Kin that
+  // never shows the person stopping keeps the contact where the credit ran out, so cooling resumes after the grace.
+  // Checked before the candidate (Phase 4a, re-review NEW-1): read 30 min to 2 h apart (a long chat past the live
+  // reads, or one ending while the Kin sleeps), the candidate is proven only at a reading that already shows the person
+  // stopped; confirming it would credit nothing (the credit is spent) and mark the talk stopped, so this catch-up would
+  // never run and the contact would stay where the credit ran out.
+  const spent = t.talk && !t.talk.stopped && t.talk.creditH >= CONVERSATION_MAX_H;
+  if (spent && proven && hours >= STOP_SEEN_H) {
+    if (!Number.isFinite(L) || lastMs > L) { t.lastContactAt = new Date(lastMs).toISOString(); undoCooling(t, lastMs); }
+    t.talk = { ...t.talk, stopped: true };
     return r;
   }
   // A candidate is believed when three readings in a row (from the candidate's on) agree on its time.
@@ -413,19 +443,34 @@ export function absorbContact(rel, contact, { profile, tz }) {
     }
     return r;
   }
-  // A conversation past its credit (a real chat longer than 2 h, or a misreporting Kin) does not move the last
-  // contact while it goes on. When three readings in a row agree its last message is an hour old, the person
-  // stopped: that message is a fact, the last contact catches up to it, and a new conversation can start. A Kin that
-  // never shows the person stopping keeps the contact where the credit ran out, so cooling resumes after the grace.
-  const spent = t.talk && !t.talk.stopped && t.talk.creditH >= CONVERSATION_MAX_H;
-  if (spent && proven && hours >= STOP_SEEN_H) {
-    if (!Number.isFinite(L) || lastMs > L) { t.lastContactAt = new Date(lastMs).toISOString(); undoCooling(t, lastMs); }
-    t.talk = { ...t.talk, stopped: true };
-    return r;
-  }
   if (prev && lastMs < ms(prev.readAt) - tol) return r; // the previous reading would have seen it: no new message
+  if (refuse) return r; // the chat did not change since the previous read: nothing newer can be in it
   t.pending = { at: new Date(lastMs).toISOString(), readAt: contact.readAt };
   return r;
+}
+
+/**
+ * Whether the chat's fingerprint refuses a newer message this reading claims (Phase 4a). The fingerprint (`same`: the
+ * newest message seen before) and last_from_person (a message newer than the previous reading implied) can disagree:
+ * a Kin whose tail never changes (a sign-off, a catchphrase, a stale quote) would otherwise hide every real message.
+ * Each disagreement at least HASH_CONFLICT_MIN after the last one adds to a doubt; each reading where they agree takes
+ * one off. From HASH_DOUBTED on, the fingerprint refuses nothing (the readings are judged as in 0.8.0: the chain, the
+ * slip rate, the conversation's credit). The fingerprint never confirms anything by itself. Mutates `t`.
+ */
+function hashRefuses(t, contact, { lastMs, readMs, prevNum, tol }) {
+  if (!contact.same) return false;
+  const prevImplied = prevNum ? ms(prevNum.readAt) - prevNum.hours * H : NaN;
+  const known = ms(t.lastContactAt);
+  const base = Math.max(Number.isFinite(prevImplied) ? prevImplied : -Infinity, Number.isFinite(known) ? known : -Infinity);
+  const claimsNewer = lastMs > base + tol;
+  const doubt = t.hashDoubt || 0;
+  if (!claimsNewer) { t.hashDoubt = Math.max(0, doubt - 1); return false; }
+  const lastConflict = ms(t.hashConflictAt);
+  if (!Number.isFinite(lastConflict) || readMs - lastConflict >= HASH_CONFLICT_MIN * 60000) {
+    t.hashDoubt = Math.min(HASH_DOUBT_MAX, doubt + 1);
+    t.hashConflictAt = contact.readAt;
+  }
+  return (t.hashDoubt || 0) < HASH_DOUBTED;
 }
 
 // ------------------------------------------------------------ the day

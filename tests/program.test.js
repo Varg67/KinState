@@ -133,6 +133,7 @@ test('Kindroid busy: tried once more, the needs are kept, the problem is shown; 
   assert.equal(fake.entry().mood.mood, 'irritated', 'the last mood stays');
   fake.answers.mood = [new Error('Kindroid is under scheduled maintenance. Authorization: Bearer CANARY')];
   fake.calls.length = 0;
+  fake.advance(15); // a failed read is tried again at the next start (Phase 4a: not twice in the same quarter)
   const m = await run(fake, TICK);
   assert.deepEqual(fake.asks(), ['mood']);
   assert.doesNotMatch(JSON.stringify([m, fake.status()]), /CANARY|Bearer/);

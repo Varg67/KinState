@@ -6,7 +6,7 @@
 // Browser checks drive it through window.dev. Relative imports: the same page works from npm start and as a preview.
 import { runProgram } from '../run/program.js';
 import { promptKind } from '../src/core/prompts.js';
-import { SCENES, ANSWERS } from './scenes.js';
+import { SCENES, ANSWERS, standInScene } from './scenes.js';
 
 const STORE = 'kinstate-dev';
 const frame = document.getElementById('frame');
@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const tz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } })();
-const state = { files: new Map(Object.entries(saved.files || {})), kins: saved.kins || [], scene: saved.scene || 'new', actionDelayMs: 400, calls: [] };
+const state = { files: new Map(Object.entries(saved.files || {})), kins: saved.kins || [], scene: saved.scene || 'new', actionDelayMs: 400, calls: [], chat: { turn: 0, quietSince: null }, shiftMs: 0 };
 const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ files: Object.fromEntries(state.files), kins: state.kins, scene: state.scene })); } catch { /* still works, it only forgets on reload */ } };
 
 function log(kind, ...entry) {
@@ -38,7 +38,9 @@ const kin = {
     const mode = $('kindroid').value;
     if (mode === 'busy') throw new Error('kin ask failed: 429 busy');
     if (mode === 'maintenance') throw new Error('kin ask failed: Kindroid is under scheduled maintenance');
-    return $(`a-${kind}`).value;
+    const text = $(`a-${kind}`).value;
+    // The scene read follows the chat control: a new message at every read while chatting, the same one when quiet.
+    return kind === 'mood' ? standInScene(text, { mode: $('chat').value, chat: state.chat, now: Date.now() + state.shiftMs }) : text;
   },
   async tell(fact, opts) { log('kin tell', fact, `--key ${opts.key} --ttl ${opts.ttl}`); },
 };
@@ -62,6 +64,7 @@ function shiftTimes(value, ms) {
 async function pass(hours) {
   const body = state.files.get('status.json');
   if (body) { state.files.set('status.json', JSON.stringify(shiftTimes(JSON.parse(body), hours * 3600e3))); persist(); }
+  state.shiftMs += hours * 3600e3; // the quiet chat ages with the time passed
   log('time', `${hours} h passed`);
   return run({ trigger: 'schedule' });
 }
@@ -121,6 +124,7 @@ window.dev = {
     if (mood !== undefined) $('a-mood').value = mood;
   },
   kindroid(mode) { $('kindroid').value = mode; },
+  chat(mode) { $('chat').value = mode; },
   tick: () => run({ trigger: 'schedule' }),
   pass,
   asks: () => state.calls.filter((c) => c[0] === 'kin ask').map((c) => c[1]),

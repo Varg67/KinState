@@ -16,7 +16,8 @@ KinState is one app, a Kindroid Workshop program, built on the structure of Clot
 - **The screen** (`src/screen/`, built into `screen/app.js`): Status, need detail, while you were away, the Kin's
   profile and the first activation. It reads `status.json` and writes `settings.json`.
 - **The run** (`main.js`, `run/program.js`, `src/core/`): the first activation (`op: start`, `op: track`), the engine
-  every 15 minutes and on Update status (`op: read`), the notes to the Kin (`kin tell`) and the mood (`kin ask`).
+  every 15 minutes and on Update status (`op: read`), the scene read (Template 2 through `kin ask`: mood, contact,
+  the last turn's fingerprint) on its own cadence (`src/core/scene.js`), and the notes to the Kin (`kin tell`).
   The dev harness (`npm start`) runs this same program in the browser with a stand-in Kin.
 - **Not yet:** reading what the Kin does in the chat (so the needs only go down), the day while away.
 

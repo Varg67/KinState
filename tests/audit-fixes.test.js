@@ -150,20 +150,27 @@ test('a manual mood response cannot overwrite a more recent saved body checkpoin
   assert.equal(fake.files.get('status.json'), newest);
 });
 
-test('notes are persisted before mood, so a failed mood save does not resend them', async () => {
+test('Phase 4a: one save per run, after the read and the notes; a failed save leaves the file as it was, never half-saved', async () => {
   const fake = await tracked();
   fake.settings({ tellBody: true });
   fake.advance(60);
+  const before = fake.files.get('status.json');
   let puts = 0;
   const kin = { ...fake.kin, async put(path, body) {
-    if (++puts === 3) throw new Error('503 busy');
-    return fake.kin.put(path, body);
+    puts += 1;
+    throw new Error('503 busy');
   } };
   assert.equal((await run(fake, schedule, { kin })).ok, false);
+  assert.equal(puts, 1, 'a single save');
   assert.equal(fake.tells().length, 1);
+  assert.equal(fake.files.get('status.json'), before, 'nothing half-saved: not the body, not the note record');
+  // The next run starts again from the saved state: the same note goes once more, and this time it is kept.
+  assert.equal((await run(fake)).ok, true);
+  assert.equal(fake.tells().length, 2);
+  assert.equal(fake.tells()[1][1], fake.tells()[0][1]);
   assert.ok(fake.entry().engine.bodyNote);
   assert.equal((await run(fake)).ok, true);
-  assert.equal(fake.tells().length, 1);
+  assert.equal(fake.tells().length, 2, 'then not again');
 });
 
 test('the screen restores saved preferences after a rejected write and can update again', async () => {

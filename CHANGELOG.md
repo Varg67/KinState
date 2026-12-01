@@ -2,6 +2,16 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
+## 0.9.0 · 1 dez 2026 (Fase 4a: a base da leitura de cena)
+- Template 2, primeira versão: substitui a pergunta de humor e traz, na mesma chamada, o humor, o contato da 3d e a última fala da conversa. Da fala só fica uma impressão digital (hash das últimas 5 palavras); nenhuma palavra do chat é salva. Lugar reservado pros eventos da 4b.
+- O motor continua a cada 15 min sem gastar créditos; a leitura da cena tem cadência própria (`src/core/scene.js`): 15 min com conversa ativa, 30 → 60 → 90 min com o chat parado, uma checagem leve a cada 2 h com o Kin dormindo, sempre no Update status. Medido numa semana: ~22 leituras/dia com 1 h de conversa (antes 96), 14 com a pessoa ausente.
+- Botão "Reading the chat" (Running/Paused) e "Reads today" no Status. Pausado: nenhum `kin ask` nem `kin tell`; o motor segue.
+- Nova ordem: motor → leitura → aplica → notas (body, health, cycle, physical, relationships) → salva uma vez, com tempo reservado pras notas depois da pergunta.
+- Com o chat parado e sem leitura, a nota do corpo não traz pioras novas não urgentes (a pessoa pode ter voltado e comido); urgências, melhoras pelo tempo e renovações seguem.
+- Kins que respondem mal não gastam mais: bordão fixo, fala que muda a cada leitura, A→B→A, resposta sem JSON.
+- Revisão independente em três passadas: bordão bloqueava o contato; Kins ruins mantinham 33–110 leituras/dia; urgências atrasadas com o chat parado; notas sem tempo esperando 90 min; conversas longas adiantavam a nota de ausência em 5–8 h; nota de relações vencendo de madrugada; nota velha repetida. Também um bug da 0.8.0: um Kin honesto podia perder o crédito por um arredondamento.
+- 446 testes.
+
 ## 0.8.0 · 1 dez 2026 (Fase 3d: relações e as seis regras cruzadas)
 - Novo `src/core/relationships.js`, do modelo calibrado do Agente 3: um registro por pessoa (hoje só você; o LRU de 12 e `canonicalTargetId` ficam prontos pra Fase 4) com afeto e confiança de 0 a 100.
 - Ficha: tipo de relação (8 tipos; o `relation` antigo migra), desde quando, linguagem do amor principal e secundária, ciúme (0,7 / 1 / 1,4, como na spec, e por tipo) e ritmo de perdão.

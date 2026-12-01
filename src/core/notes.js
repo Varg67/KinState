@@ -118,15 +118,22 @@ function formatPressingItem(f, engine, now) {
 }
 
 const older = (at, now, hours) => !at || now.getTime() - Date.parse(at) >= (hours * 60 - RENEW_BEFORE_MIN) * 60000;
+/** Whether a note told at `at`, alive `hours`, is due for its renewal (RENEW_BEFORE_MIN before it lapses). */
+export const renewalDue = (at, now, hours) => older(at, now, hours);
 
 /**
  * The body note to send now, or null.
+ * `holdWorse` (Phase 4a, a start with no scene read while the chat is idle): a need whose fact got worse and is not
+ * urgent (rank 3) keeps the fact told before, as at the daily cap: the person may have come back and changed it, so
+ * it waits for the read. What time alone does (a fact easing, alcohol wearing off, fullness ending, the hours in the
+ * text moving on) and the urgent facts still go, and a renewal carries the current text, never a stale one.
  * @param {{ needs: Object<string, import('./state.js').NeedState>, note: { text: string, at: string }|null,
- *   bladderToldAt: string|null, engine?: Partial<import('./state.js').Engine>|null, now: Date, tz: string }} input
+ *   bladderToldAt: string|null, engine?: Partial<import('./state.js').Engine>|null, now: Date, tz: string,
+ *   holdWorse?: boolean }} input
  * @returns {{ text: string, causes: string[], changed: string[], toldFacts: Object<string, string>,
  *   nextRanks: Object<string, number>, alcoholTold: string, asleepNote?: boolean }|null}
  */
-export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz }) {
+export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz, holdWorse = false }) {
   const when = clockText(now, tz);
   const wasAsleepNote = Boolean(note && note.text && note.text.includes('Currently asleep'));
 
@@ -199,6 +206,10 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz })
     const atCap = st.updatesMax !== null && st.updatesToday >= st.updatesMax;
     const emergency = rank === 3 && prevRank < 3 && st.updatesMax !== null && st.updatesToday <= st.updatesMax;
     if (needsCharge && atCap && !emergency) {
+      fact = before;
+      rank = factRank(n.id, before, st.value);
+    }
+    if (holdWorse && fact !== FINE && rank < 3 && rank > factRank(n.id, before, st.value)) {
       fact = before;
       rank = factRank(n.id, before, st.value);
     }

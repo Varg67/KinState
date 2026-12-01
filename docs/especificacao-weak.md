@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 9 · 1 dez 2026** · o código é o KinState 0.8.0 (https://github.com/Varg67/KinState)
+**Versão 10 · 1 dez 2026** · o código é o KinState 0.9.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,24 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.8 O que mudou na versão 10 (KinState 0.9.0, Fase 4a: a base da leitura de cena)
+
+A leitura do Kin deixa de ser a cada 15 minutos: o motor continua a cada 15 minutos (sem crédito), e a leitura (um `kin ask`) só sai quando é devida. Decisões de Calidus para a Fase 4 (divisão 4a base → 4b eventos do corpo → 4c eventos dos subsistemas → 4d ausência e concorrência); o detalhe está nas seções 2.5, 4.3, 8C.3 e 10.
+
+| Mudança | Seção | Status |
+|---|---|---|
+| **Template 2 v1** (a leitura periódica unificada) substitui a pergunta do mood: mesmo `mood`, `intensity`, `about`, `cause` e `last_from_person`, mais `last_msg: {"by", "tail"}` (as últimas 6 palavras da mensagem mais nova). Lugar marcado no código para os `events` da 4b. 1.850 caracteres (1.954 com o nome mais longo), bem abaixo dos 8.000 do `kin ask` | 10.2 | Feito |
+| **Impressão digital do chat:** `by + ":" + tail` normalizado (acentos fora, minúsculas, só letras e dígitos, as **últimas 5 palavras**, pra uma contagem errada de uma ou duas palavras ainda bater) → FNV-1a 32 bits → `engine.lastTurnHash` (8 hex). O texto é descartado na hora: nunca vai ao `status.json`, aos logs nem ao `kin end` | 4.3 | Feito |
+| **Cadência:** chat vivo (a pessoa escreveu há ≤ 1 h e a impressão é nova, ou parada há menos de 12 leituras) → leitura a cada 15 min, no máximo 32 seguidas (8 h); fora disso → escada 30 → 60 → 90 min (teto acordado); **Kin dormindo: uma checagem leve a cada 2 h** (decisão de Calidus na revisão; antes, nenhuma), e um chat que mudou numa checagem volta a 15 min até ficar ocioso; a primeira execução acordado lê; `Update status` sempre lê e não mexe na escada. Estado em `engine.scene` (`lastReadAt`, `nextReadAt`, `idleSteps`, `mode`, `readsToday`, `readsDay`, `ring`, `driftRun`, `contactRun`, `liveRun`, `badRun`, `owed`), determinístico (horários ancorados no quarto de hora, tolerância de 2 min), só pra frente, curado se danificado ou no futuro | 4.3 | Feito |
+| `last_msg` ausente ou ilegível, ou uma mudança que nada confirma (`last_from_person` desconhecido): conta como mudança uma vez, depois precisa "pagar" — um contador de deriva (`driftRun`, +2 por mudança assim, −1 por leitura confirmada ou igual) que **decai** em vez de zerar; a impressão guardada fica, pra comparar com o último chat conhecido | 4.3 | Escolha minha |
+| **Revisão da 4a** (rodada de correções): a impressão parada não bloqueia mais o contato de um Kin cujo `tail` nunca muda (dúvida da impressão, HIGH-1); um anel das 3 últimas impressões (um Kin que alterna A → B → A não parece chat novo) e o "vivo" só com a pessoa escrevendo (MEDIUM-2); um Kin que nunca responde em JSON sobe a escada e a correção para depois de 2 leituras ruins seguidas (MEDIUM-3); renovação e fatos urgentes do corpo em execuções sem leitura (MEDIUM-4); reserva de tempo sempre pra nota `[relationships]` e notas atrasadas na execução seguinte (MEDIUM-5); `readsDay` no futuro descartado (LOW-6); três leituras concordando corrigem a "última leitura boa" (achado ao medir: travava um Kin honesto como não acreditado) | 4.3, 8C.3 | Feito |
+| **Pause / Running** na tela (`settings.json`, `scenePaused`, escrito só pela tela): pausado, nenhum `kin ask` e nenhum `kin tell` (nem `Update status`); o motor continua e as necessidades mudam com o tempo. Despausado, a próxima execução lê | 2.5, 4.3 | Feito |
+| **Ordem da execução (FASE4-B3):** avanço do tempo → leitura (se devida) → o que ela leu (mood, contato, impressão, cadência; a 4b põe os eventos aqui) → notas body → health → cycle → physical → relationships → **uma gravação**. A pergunta reserva tempo pras notas: 10 s da gravação + 15 s por nota devida antes da pergunta (até duas) + 15 s sempre pra `[relationships]` (que o contato da própria leitura pode criar) | 2.5 | Feito |
+| Execução sem leitura com o chat ocioso: só uma **piora nova e não urgente** do corpo espera a leitura (fica o fato contado antes, como no teto diário); saem os fatos urgentes (a faixa forte, "At the limit": o atalho de emergência), o que o tempo sozinho faz (um fato melhorando, o álcool passando, o "cheio" acabando, as horas do texto andando) e a renovação, sempre com o texto atual (nunca uma cópia velha); a nota `[relationships]` viva é renovada (a mesma nota; uma nota mudada ou uma mensagem candidata esperam a leitura); uma nota `[body]` ou `[relationships]` que não achou tempo sai na execução seguinte, com ou sem leitura; `health`, `cycle`, `physical` saem normalmente (fatos de tempo). Dormindo, valem as regras de sono do corpo | 4.3 | Escolha minha |
+| Contato (3d) com leituras mais espaçadas: as regras já eram por tempo (travado 30 min, "agora" 3 h, crédito 2 h, janelas de 60 min); a cadeia de três leituras e o peso 1/96 por leitura ficam (um Kin honesto lido a 30, 60 ou 90 min tem a mesma mensagem implícita a cada leitura). Novo: **chat igual desde a leitura anterior ⇒ nenhuma mensagem nova** (nem candidata, nem "agora, agora"), **a menos que a impressão esteja em dúvida**: `last_from_person` dizendo uma mensagem mais nova em duas leituras com ≥ 15 min entre elas tira a recusa (a dúvida cai uma por leitura em que as duas concordam); a impressão só recusa, nunca confirma | 8C.3 | Feito |
+| Tela: no Status, a caixa "Reading the chat" (Running / Paused, o botão de pausa e "Reads today: N", cada `kin ask` contado, a correção também) | 8C.8 | Feito |
+| Medido (pela execução de verdade, uma semana, seção 4.3): 1 h de chat por dia → ~22 leituras/dia; 1,5 h → ~24; 2 h → ~25 (antes: 96); pessoa ausente → ~14/dia; dormindo, uma a cada 2 h; a cada 15 min durante a conversa; `tail` à deriva, A → B → A, ilegível a cada duas → o mesmo que o honesto; nunca JSON → ~14/dia | 4.3 | Medido |
 
 ### 0.7 O que mudou na versão 9 (KinState 0.8.0, Fase 3d: relações e as seis regras cruzadas)
 
@@ -231,7 +249,7 @@ O app tem duas partes, cada uma dona de um arquivo:
 
 | Parte | Onde | Escreve |
 |---|---|---|
-| A tela | `screen/` (gerada de `src/screen/`) | `settings.json`: o Kin escolhido, o tema, o fuso, o "Tell the Kin", a ficha de cada Kin |
+| A tela | `screen/` (gerada de `src/screen/`) | `settings.json`: o Kin escolhido, o tema, o fuso, o "Tell the Kin", a pausa da leitura (`scenePaused`, Fase 4a), a ficha de cada Kin |
 | A execução | `main.js`, `run/program.js`, `src/core/` | `status.json`: as necessidades, o ciclo, o mood, a primeira ativação |
 
 ```mermaid
@@ -243,12 +261,13 @@ flowchart TD
     A -->|op read| C
     S -->|Kin selecionado, acompanhando| C[Motor: passos de 5 min<br/>desde a última execução]
     T --> C
-    C --> SV[Salva status.json]
-    SV --> N{Alguma faixa mudou?<br/>ou nota perto de vencer}
-    N -- sim --> KT[kin tell --key body/cycle]
-    N -- não --> M
-    KT --> M[kin ask: mood]
-    M --> SV2[Salva status.json<br/>kin end]
+    C --> P{Pausado? Leitura devida?<br/>dormindo: checagem a cada 2 h}
+    P -- leitura devida ou Update status --> M[kin ask: Template 2<br/>mood, contato, last_msg]
+    M --> AP[Impressão do chat, cadência,<br/>contato no vínculo]
+    P -- sem leitura --> N
+    AP --> N{Notas devidas?<br/>body → health → cycle → physical → relationships}
+    N --> KT[kin tell, uma por chave]
+    KT --> SV[Uma gravação do status.json<br/>kin end]
 ```
 
 - **O motor anda em passos de 5 minutos.** Cada passo sabe se o Kin está dormindo (pela agenda da ficha, no fuso do usuário) e usa a taxa daquele momento. Por isso uma noite inteira no meio de um intervalo longo é contada certo, e a qualidade do sono é calculada na hora de deitar (seção 6.3). Um intervalo maior que 14 dias conta como 14 dias.
@@ -256,10 +275,11 @@ flowchart TD
 - **O `status.json` guarda os valores com decimais** (`engine.values`). Sem isso, um Desejo de libido baixa (1,5 por hora, 0,375 a cada 15 min) nunca desceria, porque o arredondamento devolveria o mesmo número.
 - **Só o Kin selecionado** é acompanhado a cada 15 minutos. Os outros ficam parados até serem escolhidos de novo; aí o motor recupera o tempo todo de uma vez, mas sem as notas do período.
 - **Duas execuções ao mesmo tempo:** cada gravação relê e valida o `status.json`. Um snapshot cuja revisão ficou para trás perde a vez. Uma atualização manual ainda pode gravar o humor atual no mesmo instante simulado, preservando o corpo e as notas da revisão mais recente. O transporte atual tem leitura e gravação separadas.
-- **Antes de gravar:** um arquivo inválido ou que desapareceu durante a execução impede a gravação. Um arquivo ausente na primeira instalação pode ser criado. As notas aceitas são registradas antes da leitura de humor. Ainda é possível reenviar uma nota se a gravação desse registro falhar logo após a entrega.
+- **Antes de gravar:** um arquivo inválido ou que desapareceu durante a execução impede a gravação. Um arquivo ausente na primeira instalação pode ser criado. **Fase 4a: uma gravação por execução**, depois da leitura e das notas (antes eram três). Antes da primeira nota a execução relê o `status.json`: se outra execução gravou nesse meio-tempo, uma execução agendada desiste sem contar nada; uma leitura manual no mesmo cursor conta só a nota `[relationships]` (a mesclagem a guarda, contada uma vez) e deixa as outras pra próxima execução. Se a gravação final falhar, nada fica meio gravado: a próxima execução parte do estado salvo e pode repetir a mesma nota (o preço de gravar uma vez só).
 - **Ações da tela:** depois de uma falha ao salvar preferências, a tela volta aos valores salvos. A resposta a uma ação traz apenas o nome da ação. Após um timeout, o painel espera a resposta pendente antes de iniciar outra com o mesmo nome. Se a resposta não chegar, a pessoa pode reabrir o painel.
 - **O que vai no `kin end`** é uma frase fixa ("Status updated."): nunca o mood, o corpo ou as palavras do Kin.
-- **Tempo:** o Kindroid dá 2 minutos por execução. O programa usa no máximo 100 s; uma pergunta espera no máximo 90 s; uma falha rápida do Kindroid é repetida uma vez; em manutenção, não.
+- **Tempo:** o Kindroid dá 2 minutos por execução. O programa usa no máximo 100 s; uma pergunta espera no máximo 90 s; uma falha rápida do Kindroid é repetida uma vez; em manutenção, não. **Fase 4a:** a leitura de cena guarda tempo pras notas que vêm depois dela: 10 s da gravação + 15 s (o prazo de um `kin tell`) por nota devida antes da pergunta, até duas, **mais 15 s sempre pra nota `[relationships]`** (o contato da própria leitura pode criá-la), então a pergunta tem até 75, 60 ou 45 s. Uma nota que não encontra tempo não é registrada e sai na próxima execução; uma `[body]` ou `[relationships]` assim fica marcada em `engine.scene.owed` e sai na execução seguinte **mesmo sem leitura** (sem isso, com o chat ocioso, podia esperar até 90 min).
+- **Pausa (Fase 4a):** "Reading the chat" no Status, gravado pela tela (`scenePaused` no `settings.json`). Pausado: nenhum `kin ask` e nenhum `kin tell`, nem pelo `Update status`; o motor continua a cada 15 minutos e grava as necessidades. A primeira ativação (`Ask`) não é afetada. Se a pausa chega enquanto a leitura acontece, nenhuma nota sai.
 
 ---
 
@@ -315,7 +335,49 @@ A v1 supunha que o app "acorda" quando chega uma mensagem. O Clotheskin, já tes
 - Consequência: o Kin fica sabendo de uma mudança **até 15 minutos depois** dela. A UI diz isso ("At the 9:00 PM check") em vez de "with your message".
 - Custo: 96 execuções por dia, cada uma com uma leitura. Isso gasta créditos do usuário mesmo com o app pausado, e a UI precisa deixar claro.
 
-**Depois da weak:** separar a checagem (a cada 15 min, barata, só contas) da leitura do Kin (mais cara), com uma régua de 15 min a 4 h como a do Clotheskin.
+**Fase 4a: a checagem e a leitura separadas** (substitui o "tudo a cada 15 minutos" acima para a leitura; o motor continua a cada 15 minutos, sem crédito):
+
+| Situação | Leitura (`kin ask`) |
+|---|---|
+| **Chat vivo:** a pessoa escreveu há ≤ 1 h (`last_from_person`) e a impressão é nova (fora das 3 últimas), ou parada há menos de 12 leituras (um Kin cujo `tail` nunca muda: acreditado por 3 h) | a cada 15 min, no máximo 32 leituras seguidas (8 h); depois, a escada |
+| O chat igual, ou mudou sem a pessoa escrever (a mensagem do próprio Kin, um `tail` à deriva) | escada 30 → 60 → 90 min; fica em 90 enquanto o Kin está acordado |
+| Mudança que nada confirma (`last_from_person` desconhecido) ou `last_msg` ilegível | conta como viva uma vez; depois sobe a escada até a deriva baixar |
+| O Kin dormindo (o motor) | **uma checagem leve a cada 2 h** (a primeira 2 h depois da última leitura); se o chat **mudou** e está vivo, a cada 15 min até ficar ocioso, depois a checagem de 2 h de novo; a primeira execução acordado lê |
+| Pausado pela pessoa | nenhuma (e nenhuma nota) |
+| `Update status` | sempre lê; sem chat vivo não sobe a escada nem move a próxima leitura; com chat vivo volta a 15 min |
+| O Kin não deu resposta utilizável (nem com a correção) | sobe a escada (dormindo, a checagem de 2 h); a correção só vai nas 2 primeiras leituras ruins seguidas |
+| A leitura falhou (Kindroid, tempo) | tenta de novo no degrau atual |
+
+- **A impressão digital:** o Template 2 pede `last_msg: {"by": "person" | "kin", "tail": "<as últimas 6 palavras>"}`. A execução normaliza na memória (acentos fora, minúsculas, só letras e dígitos, as últimas 5 palavras), faz o FNV-1a de 32 bits de `by:palavras` e guarda só os 8 hex em `engine.lastTurnHash`. O texto nunca é guardado nem escrito em log. "user" vale "person". Duas mensagens com as mesmas últimas 5 palavras parecem iguais (o custo: a leitura seguinte espera um degrau a mais).
+- **O que é chat vivo** (revisão MEDIUM-2): uma impressão diferente sozinha não basta, porque um Kin pode inventar um `tail` a cada leitura, alternar entre dois (A → B → A) ou responder ilegível a cada duas. Vivo é: a pessoa escreveu há ≤ 1 h **e** a impressão é nova (não está no anel das 3 últimas, `engine.scene.ring`); ou a impressão parada com a pessoa escrevendo há ≤ 1 h, por até 12 leituras seguidas (`contactRun`: um Kin cujo `tail` é sempre a mesma despedida ou bordão ainda é lido a cada 15 min numa conversa real). Um `last_from_person` preso em "agora" com o `tail` mudando sempre seria lido 96 vezes por dia: o limite de 32 leituras vivas seguidas (`liveRun`, 8 h) manda esse Kin pra escada.
+- **`last_msg` ausente ou ilegível, ou `last_from_person` desconhecido com o `tail` mudando** (escolha minha): conta como mudança uma vez (seguro: lê de novo em 15 min) e soma 2 num contador de deriva (`driftRun`, até 8); com ele acima de 0, a mudança não confirmada sobe a escada; cada leitura confirmada ou igual tira 1. Um Kin ilegível a cada duas respostas não volta mais a 15 min a cada resposta boa. A impressão guardada não é apagada. Nada disso cria contato (seção 8C.3).
+- **Um Kin que nunca responde em JSON** (revisão MEDIUM-3): cada leitura sem resposta utilizável sobe a escada (`badRun` conta as seguidas), e a correção só vai nas 2 primeiras; depois só a pergunta. Antes: pergunta + correção a cada 15 min (110 por dia). Agora ~14 por dia. Falhas do Kindroid ou de tempo continuam tentando no degrau atual.
+- **Dormindo** (decisão de Calidus na revisão, LOW-8; antes "nenhuma leitura dormindo"): uma checagem leve a cada 2 h (~4 numa noite de 8 h; as noites do motor podem ser mais longas). Se a checagem vê o chat **mudado** e vivo, lê a cada 15 min mesmo com o motor dizendo "dormindo"; ocioso de novo, volta à checagem de 2 h. Uma conversa de madrugada é vista em até 2 h. Na 4b, uma conversa pode acordar o Kin (decisão do motor, pelos eventos da cena); a cadência só segue `engine.asleep`, então nada muda aqui (o gancho está comentado em `scene.js`).
+- **Horários determinísticos:** a próxima leitura é ancorada no quarto de hora da execução (uma execução até 2 min adiantada é a do quarto seguinte), então o atraso do Kindroid ou do agendador não muda quais execuções leem. Um `nextReadAt` além de 122 min ou um `lastReadAt` no futuro (arquivo danificado, relógio que pulou) são esquecidos: a próxima execução lê. Um `readsDay` depois de hoje também é descartado (senão "Reads today" ficaria congelado até aquela data).
+- **Notas numa execução sem leitura** (escolhas minhas; revisão MEDIUM-4 e re-revisão NEW-2/NEW-3): com o chat ocioso, uma **piora nova e não urgente** do corpo espera a leitura (a pessoa pode ter voltado e comido; a próxima leitura, em até 90 min, vem antes): a necessidade fica com o fato contado antes, como no teto diário (`holdWorse` em `bodyNote`). Todo o resto sai sem esperar, com o **texto atual**: os fatos **urgentes** (posto 3, a faixa forte: "At the limit", "Sick with hunger"; o mesmo atalho de emergência do teto diário), o que o **tempo sozinho** faz (um fato que melhora, o álcool passando, "Uncomfortably full" acabando, o suor sumindo, "last ate N h ago" andando) e a **renovação** de uma nota cujos fatos não mudaram (um fato ainda verdadeiro não vence às 3 h entre duas leituras). Nunca uma cópia velha do texto: ela repetiria um fato que já deixou de ser verdade ("a little tipsy" com o álcool em 0). A nota `[relationships]` viva também é renovada sem leitura quando está pra vencer (dormindo, as checagens vêm a cada 2 h e a renovação vence às 2,5 h; sem isso ela caducava em toda noite de ausência), **só a mesma nota**, com o contato da última leitura: uma nota mudada espera a leitura, e uma mensagem candidata continua segurando. Uma nota `[body]` ou `[relationships]` que não achou tempo na execução anterior sai agora, com ou sem leitura. `health`, `cycle` e `physical` saem e renovam normalmente (dependem só do tempo). Com o Kin dormindo, a nota do corpo segue as regras de sono (seção 6.3: só "Currently asleep" e a bexiga no limite). Numa execução com leitura, tudo como antes, depois da leitura.
+- **Notas com chave e a gravação única** (nota, LOW-9): `kin tell` com a mesma `--key` substitui a nota anterior, então uma nota contada numa execução que depois desiste na gravação (outra execução gravou antes) ou cuja gravação falha não deixa duas versões vivas: a próxima execução parte do estado salvo e conta de novo a mesma nota (ou a mais nova), que substitui a anterior. O custo é uma repetição, nunca uma nota contraditória. Uma execução agendada que já sabe que vai desistir não conta nada (a releitura antes da primeira nota).
+- **Contagem:** cada `kin ask` da leitura (a correção também) soma em `readsToday`, mostrado no Status ("Reads today: N"); recomeça no dia seguinte do fuso da pessoa.
+- **Medido** (pela execução de verdade, `runProgram` com o Kindroid de teste, uma semana, fuso de São Paulo, mensagens a cada 10 min com o Kin respondendo 2 min depois; as noites do motor nesse perfil duram ~11,5 h). Antes da Fase 4a: 96/dia.
+
+| Kin / chat | Leituras/dia | Dormindo, por noite | Esfria? |
+|---|---|---|---|
+| Honesto, 1 h de chat (13 h) | 21,8 | 5,7 | não |
+| Honesto, 1,5 h | 23,8 | 5,9 | não |
+| Honesto, 2 h | ~25 | ~6 | não |
+| Pessoa ausente (`"none"`) | 14,0 | 5,1 | sim (ausência real) |
+| `tail` diferente a cada leitura, 1 h de chat | 21,8 | 5,7 | não |
+| `tail` diferente a cada leitura, pessoa ausente | 14,0 | 5,1 | sim |
+| A → B → A, 1 h de chat | 21,8 | 5,7 | não |
+| Ilegível a cada duas, 1 h de chat | 21,8 | 5,7 | não |
+| Nunca JSON | 14,2 | 5,1 | não (contato desconhecido) |
+| Turno da noite (chat 2 h–3 h, Kin dormindo) | 16,0 | 6,1 | não |
+| Chat à noite (1 h, 20 min) | 16,0 | 6,1 | não |
+| Dormindo, ninguém conversando (noite de 8 h) | — | 3 checagens + a leitura ao acordar | — |
+| `tail` constante + 1 h de chat | 21,8 | 5,7 | não |
+| "Agora" preso + `tail` à deriva (mentiroso) | 14,2 | 5,1 | — |
+
+  Durante a conversa, uma leitura a cada 15 min (depois de detectada: até 90 min de atraso no começo de uma conversa vinda do silêncio, até 2 h à noite). Os testes guardam: honesto ≤ 24 + as 4 checagens da noite; deriva, A → B → A e ilegível ≤ 2× o honesto.
+- Ainda não (4b/4c/4d): os eventos da cena, a ausência (`away`), as lápides, a regra de gravação concorrente da 4d.
 
 ### 4.4 Mudanças de faixa esperadas por dia
 
@@ -866,6 +928,12 @@ Cada leitura é uma estimativa arredondada a meia hora, então uma mensagem nova
 - **Atraso de uma execução na tela:** os fatores da Solitude (o "Solid bond, together") são calculados no avanço do tempo, antes da leitura do mood daquela execução; então a linha da tela pode refletir a presença da leitura anterior por até uma execução (15 min). Não é calculado de novo de propósito (custaria uma segunda passada do motor por execução).
 - Um contato, uma leitura, um reparo ou um choque no futuro (arquivo danificado, relógio que pulou) não são acreditados: o contato vira desconhecido (nunca "agora", que aqueceria).
 - A primeira ativação não pergunta isso; o contato começa na primeira leitura do mood.
+- **Fase 4a: leituras mais espaçadas.** Com a cadência nova (seção 4.3) as leituras vêm a 15 min só com o chat vivo; parado, a 30, 60 e 90 min; dormindo, uma checagem a cada 2 h. As regras acima já eram por tempo (travado 30 min, "agora" 3 h, crédito de 2 h, janelas de 60 min, frescor de 24 h e de 2 h) e ficam. A cadeia de **três leituras** e o peso **1/96 por leitura** também ficam, de propósito: um Kin honesto lido a 30, 60 ou 90 min dá exatamente a mesma mensagem implícita a cada leitura (a idade cresce 0,5, 1 ou 1,5 h, sem erro de arredondamento novo), e a taxa de escorregões é por resposta; ela só demora mais em horas de relógio quando há menos leituras. Durante uma conversa o chat muda, então as leituras voltam a 15 min e tudo é como antes.
+- **Fase 4a: o chat igual desde a leitura anterior** (`contact.same`, a impressão de `last_msg` entre as 3 últimas) quer dizer que ninguém escreveu: essa leitura não cria candidata nem confirma "agora, agora"; ainda confirma uma candidata vista antes (a cadeia segue) e ainda mostra a pessoa parando. A impressão **só recusa**: uma impressão diferente não prova nada (um Kin pode inventar o `tail`), então nunca confirma uma mensagem sozinha nem encurta a cadeia.
+- **Fase 4a, revisão HIGH-1: a impressão em dúvida.** Um Kin cujo `tail` nunca muda (uma despedida, um bordão, uma citação velha) teria todas as leituras marcadas "igual", e a recusa esconderia toda conversa real: com `last_from_person` honesto, o contato nunca era acompanhado, ou um parceiro de conversa diária esfriava. Agora a recusa só vale quando a leitura **não** diz uma mensagem mais nova que a mensagem implícita da leitura anterior (e que o último contato conhecido), com a meia hora de tolerância. Quando diz (as duas fontes discordam), soma 1 na dúvida da impressão (`hashDoubt`, até 4; discordâncias a menos de 15 min da anterior contam uma vez só) e cada leitura em que concordam tira 1. A partir de **2**, a impressão não recusa nada e as leituras são julgadas como na 0.8.0 (a cadeia, a taxa de escorregões, o crédito da conversa). Uma discordância isolada (um "agora" perdido) continua recusada. Na prática, com a cadência viva a recusa custa no máximo uma leitura por conversa: a seguinte, 15 min depois, já não é "mais nova" que a anterior.
+- **Fase 4a, re-revisão NEW-1: conversa longa lida a intervalos maiores.** Uma conversa que passa das 8 h de leituras vivas, ou que acaba com o Kin dormindo (checagens de 2 h), tem leituras de 30 min a 2 h de distância; a candidata só fica provada numa leitura que já mostra a pessoa parada (1 h ou mais). Antes, a confirmação não creditava nada (o crédito de 2 h acabou) e marcava a conversa como parada, então o alcance do último contato nunca rodava: o contato ficava onde o crédito acabou e a nota saía 5–8 h cedo (um fato falso, "sem contato"). Agora o alcance (`spent && proven && hours ≥ 1`) é testado **antes** da candidata. Medido pela execução de verdade: conversa das 9h15 às 19h05, de 13 h e das 12 h às 23h30: o último contato é a última mensagem (≤ 0,5 h) e a nota sai às 36,2 h dela.
+- **Fase 4a: a última leitura boa corrigida por três leituras.** Medindo a revisão apareceu um travamento que já existia na 0.8.0, mas que as leituras espaçadas deixam sem correção: uma leitura errada exatamente na borda da tolerância (meia hora) virava a "última leitura boa", e todas as leituras honestas depois dela contavam como escorregão (a taxa subia até 22 % e o Kin honesto deixava de ser acreditado e esfriava; 6 de 40 sementes). Agora **três leituras seguidas que concordam** entre si (a cadeia) não são escorregão e passam a ser a leitura boa. O ruído barato quase nunca forma três leituras coerentes, então continua detectado (os padrões medidos abaixo).
+- Medido (testes da Fase 4a depois da revisão, a cadência de verdade com `last_from_person` decidindo o chat vivo, Kin dormindo 23 h–7 h com as checagens de 2 h): Kin honesto com conversa diária (1 h às 19 h, 2 h ao meio-dia, 1 h às 21h30) em 14 dias: nunca esfria, nenhuma nota, sempre acreditado, ≤ 28 leituras/dia. R-1 (conversa de 4 h e 6 h, depois 1 h por dia): nada esfria, o contato alcança a última mensagem; num silêncio real a nota começa na primeira leitura depois das 36 h. Ruído barato (os cinco padrões, sementes 1, 7 e 42, 10 e 30 dias), com o `last_msg` honesto e também com um `tail` inventado a cada leitura: esfria **no mínimo honesto − 2** (o título do teste e a asserção agora dizem o mesmo; antes a asserção aceitava − 3). Honesto com ±0,5 h em 3 % das respostas, 30 dias: nunca esfria, sempre acreditado (60 sementes: taxa máxima 7,6 %). Pela execução de verdade: `tail` constante com conversa diária, dois dias honestos e depois o `tail` preso numa frase, e `tail` constante com a conversa de madrugada: nunca esfria, o contato acompanha a última conversa.
 
 ### 8C.4 Ganchos da Fase 4 (portados e testados; a execução ainda não chama)
 
@@ -905,7 +973,7 @@ Exemplo: `[relationships] Haven't spoken with the person in 5 days.` Abaixo de 6
 
 ### 8C.8 Tela
 
-No Status, em "Condition", a linha "The bond with you": `Partner, months. Affection 82, trust 80: solid.` (com "No message from you in N days.", "An unresolved hurt." e "Shaken by a recent blow." quando valem). Na ficha, a seção "The bond with you" com os seis campos.
+Fase 4a: no Status, a caixa "Reading the chat" (Running / Paused, a pausa e "Reads today: N"). No Status, em "Condition", a linha "The bond with you": `Partner, months. Affection 82, trust 80: solid.` (com "No message from you in N days.", "An unresolved hurt." e "Shaken by a recent blow." quando valem). Na ficha, a seção "The bond with you" com os seis campos.
 
 ### 8C.9 Fica para depois
 
@@ -983,16 +1051,16 @@ Na weak, a autonomia mora no Status Bar, num módulo isolado que já fala por es
 
 ### 10.1 Regra
 
-O Mood é **lido e mostrado ao usuário, e nunca devolvido ao Kin**. Sem meia-vida, sem `kin tell`, sem cálculo. Sentimento é o que o Polaris faz melhor, e a continuidade emocional ele já carrega na própria memória. O card mostra "lido há 40 min", igual ao "seen 2:40 AM" do Clotheskin.
+O Mood é **lido e mostrado ao usuário, e nunca devolvido ao Kin**. Desde a Fase 4a ele é lido junto com a leitura de cena (Template 2), então só é atualizado quando há leitura (seção 4.3). Sem meia-vida, sem `kin tell`, sem cálculo. Sentimento é o que o Polaris faz melhor, e a continuidade emocional ele já carrega na própria memória. O card mostra "lido há 40 min", igual ao "seen 2:40 AM" do Clotheskin.
 
 ### 10.2 Template
 
-Vai junto com a leitura periódica, na mesma chamada `kin ask`, sem custo extra.
+**Fase 4a: o Template 2 v1, a leitura periódica unificada** (substitui a pergunta só do mood). Uma chamada `kin ask` quando a leitura é devida (seção 4.3): o mood, o contato (`last_from_person`, seção 8C.3) e a impressão da mensagem mais nova (`last_msg`). O exemplo não tem valores do chat (nada pra ecoar): nem `last_msg` nem `last_from_person` aparecem nele de propósito (LOW-10). Um valor de exemplo copiado seria uma impressão ou um contato falsos e iguais a cada leitura; sem eles, um Kin que copia o exemplo deixa as duas chaves de fora, e chave ausente é **desconhecido** (o contato fica como estava; a impressão desconhecida segue a regra da deriva, seção 4.3), nunca um valor inventado. No código (`src/core/prompts.js`), o template é montado em partes, com o lugar dos `events` da Fase 4b marcado (vazio na 4a). 1.850 caracteres; com o nome mais longo aceito (60), 1.954.
 
 ```
 [DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
-English only: every key and value in English, whatever language the chat is in.
-Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat.
+English only: every key and value in English, whatever language the chat is in (except "tail", copied as written).
+Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat, and where the chat stands.
 Your mood can be about anything in your life: yourself, your body, someone else, something that happened, or nothing in particular. It does not have to be about the person. Be honest: a quiet or negative mood is a correct answer; never make it more cheerful than it is.
 Format: minified JSON only, on one line; no code fence or comment.
 "mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.
@@ -1000,6 +1068,7 @@ Format: minified JSON only, on one line; no code fence or comment.
 "about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.
 "cause": what it is about, in your own words, at most 10 words.
 "last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
+"last_msg": the newest message in the chat, whoever wrote it: {"by": "person" or "kin" (you), "tail": its last 6 words, copied exactly as written}.
 The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.
@@ -1014,12 +1083,14 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 | `about` | Sobre o quê, em 6 opções | "the person" é só uma das seis opções, nunca o padrão. |
 | `cause` | O motivo, até 10 palavras | A voz do Kin no card. |
 | `last_from_person` | Horas desde a última mensagem da pessoa no chat visível (de 0,5 em 0,5), ou `"none"` | **Não é parte do mood** (Fase 3d): é o relógio de contato das relações (seção 8C). Fica em `contact` na entrada, nunca é mostrado como mood nem contado ao Kin. Mesma chamada, sem pedido extra. |
+| `last_msg` | A mensagem mais nova do chat: quem escreveu (`person` / `kin`) e as últimas 6 palavras, copiadas como estão (a única exceção ao "English only") | **Não é parte do mood** (Fase 4a): vira na hora a impressão digital do chat (seção 4.3), que decide a cadência e diz ao contato que nada novo chegou. As palavras são descartadas: nunca guardadas, escritas em log ou mostradas. |
 
 ### 10.4 Leitura
 
-- Uma resposta em personagem recebe uma correção, uma vez, como no Clotheskin.
+- Uma resposta em personagem recebe uma correção, uma vez, como no Clotheskin. Na leitura de cena, a correção só vai nas 2 primeiras leituras ruins seguidas (seção 4.3): um Kin que nunca responde em JSON não custa duas perguntas a cada leitura.
 - Uma resposta que copia o exemplo é rejeitada.
 - Mood fora da lista é convertido pro mais próximo (annoyed → irritated, nervous → anxious). Só chaves próprias da tabela: `constructor` não é um mood.
+- `last_msg` (seção 4.3): um objeto com `by` (`person`, `user` ou `the person` → person; `kin`, `me`, `I` → kin) e `tail` (texto com ao menos uma letra ou dígito); qualquer outra coisa é **impressão desconhecida**: o mood e o contato continuam valendo.
 - `last_from_person` (seção 8C.3): número ≥ 0 (ou texto só com dígitos) arredondado a 0,5; 48 h ou mais (o que o Kin vê do chat, `chat:read:2`) vale `"none"`, nunca uma mensagem; `"none"` em qualquer caixa; qualquer outra coisa, ou a chave ausente, é **contato desconhecido**: o mood continua valendo e o último contato conhecido fica como estava.
 
 ---
@@ -1079,7 +1150,7 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 2. **Recarga do Social pela conversa.** O app não vê as mensagens chegando, então o "+3 por troca" não pode ser contado direto. Proposta: a leitura periódica pergunta quanto o Kin conversou com o usuário desde a última leitura (none / short / medium / long), e o sistema converte isso em recarga.
 3. **Sono em cena.** Reaproveitar o ciclo de sono do Clotheskin: quando a leitura diz que o Kin está dormindo, ele pergunta a hora de acordar e não pergunta mais nada até lá.
 3. **Fuso horário.** O Clotheskin usa o relógio do usuário (`tz: user`). Reaproveitar.
-4. **Custo em créditos.** As execuções agendadas rodam mesmo com o app parado. O app precisa mostrar esse custo, como o Clotheskin faz embaixo da régua.
+4. **Custo em créditos.** As execuções agendadas rodam mesmo com o app parado. O app precisa mostrar esse custo, como o Clotheskin faz embaixo da régua. **Fase 4a:** as leituras (`kin ask`) caem de 96 para 12–17 por dia com 1–2 h de conversa, zero dormindo, e o Status mostra "Reads today"; a pausa corta todas. As execuções do motor continuam a cada 15 minutos.
 5. **Dois apps lendo o mesmo Kin.** O Clotheskin já lê local, pose e ação. Com o Status Bar lendo também, são duas leituras do mesmo chat. Vale ver se dá pra aproveitar uma na outra.
 6. **Conflitos entre a resposta de inicialização e a ficha** (o Kin diz que dormiu às 14h, mas a agenda diz trabalho).
 7. ~~**Arredondamento e precisão** dos valores guardados.~~ Resolvido: o motor guarda decimais (seção 2.5).

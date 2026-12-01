@@ -9,7 +9,7 @@ function __req(p) { if (!(p in __mods)) { if (!__defs[p]) throw new Error('missi
 __def("src/core/constants.js", function () {
 const APP_NAME = 'KinState';
 
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.9.0';
 
 const SETTINGS_FILE = 'settings.json';
 const STATUS_FILE = 'status.json';
@@ -319,23 +319,32 @@ function buildBootstrapQuestion({ name = 'the character', keys = BOOTSTRAP_KEYS,
 const BOOTSTRAP_QUESTION = buildBootstrapQuestion();
 
 
-const MOOD_QUESTION = `[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
-English only: every key and value in English, whatever language the chat is in.
-Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat.
+const SCENE_HEAD = `[DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
+English only: every key and value in English, whatever language the chat is in (except "tail", copied as written).
+Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat, and where the chat stands.
 Your mood can be about anything in your life: yourself, your body, someone else, something that happened, or nothing in particular. It does not have to be about the person. Be honest: a quiet or negative mood is a correct answer; never make it more cheerful than it is.
-Format: minified JSON only, on one line; no code fence or comment.
-"mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.
-"intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.
-"about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.
-"cause": what it is about, in your own words, at most 10 words.
-"last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
-The example shows the format only; never copy its values.
+Format: minified JSON only, on one line; no code fence or comment.`;
+
+const SCENE_KEYS = [
+  '"mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.',
+  '"intensity": a whole number from 1 (barely there) to 10 (overwhelming). For "fine", use 1.',
+  '"about": exactly one of: myself, my body, the person, someone else, a situation, nothing in particular.',
+  '"cause": what it is about, in your own words, at most 10 words.',
+  '"last_from_person": hours since the person\'s last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.',
+  '"last_msg": the newest message in the chat, whoever wrote it: {"by": "person" or "kin" (you), "tail": its last 6 words, copied exactly as written}.',
+];
+
+const SCENE_EVENT_KEYS = [];
+
+const SCENE_TAIL = `The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
 
-function buildMoodQuestion(name) {
+const SCENE_QUESTION = [SCENE_HEAD, ...SCENE_KEYS, ...SCENE_EVENT_KEYS, SCENE_TAIL].join('\n');
+
+function buildSceneQuestion(name) {
   const who = cleanWho(name);
-  return MOOD_QUESTION.replace(/\{\{name\}\}/g, () => who);
+  return SCENE_QUESTION.replace(/\{\{name\}\}/g, () => who);
 }
 
 
@@ -350,7 +359,7 @@ function promptKind(prompt) {
   if (prompt.includes('so the tracker can initialize')) return 'bootstrap';
   return 'mood';
 }
-return { KIN_ASK_LIMIT, BOOTSTRAP_KEYS, askedKeys, buildBootstrapQuestion, BOOTSTRAP_QUESTION, MOOD_QUESTION, buildMoodQuestion, buildCorrection, promptKind };
+return { KIN_ASK_LIMIT, BOOTSTRAP_KEYS, askedKeys, buildBootstrapQuestion, BOOTSTRAP_QUESTION, SCENE_QUESTION, buildSceneQuestion, buildCorrection, promptKind };
 });
 
 __def("src/core/state.js", function () {
@@ -477,6 +486,7 @@ function normalizeSettings(raw) {
     theme: THEMES[o.theme] ? o.theme : 'warm',
     tz: typeof o.tz === 'string' && o.tz ? o.tz : 'UTC',
     tellBody: o.tellBody !== false,
+    scenePaused: o.scenePaused === true,
     profiles,
   };
 }
@@ -826,6 +836,8 @@ function normalizeTarget(id, raw) {
     goodReading: isObj(raw.goodReading) && isoOrNull(raw.goodReading.at) && isoOrNull(raw.goodReading.readAt) ? { at: raw.goodReading.at, readAt: raw.goodReading.readAt } : null,
     noise: raw.noise == null || raw.noise === '' || !Number.isFinite(Number(raw.noise)) ? null : Math.min(1, Math.max(0, Number(raw.noise))),
     talk: isObj(raw.talk) ? { creditH: nonNeg(raw.talk.creditH, 2, 4), stopped: raw.talk.stopped === true } : null,
+    hashDoubt: int(raw.hashDoubt, 0, 4, 0),
+    hashConflictAt: isoOrNull(raw.hashConflictAt),
     lastCool: isObj(raw.lastCool) && isoOrNull(raw.lastCool.at) ? { at: raw.lastCool.at, amount: nonNeg(raw.lastCool.amount, 10, 4), ceilingSet: raw.lastCool.ceilingSet === true } : null,
     unresolvedHurt: sev !== null && sev >= 15 ? { summary: oneLine(h.summary, 60), severity: sev, repaired: h.repaired === true, lastRepairAt: isoOrNull(h.lastRepairAt) } : null,
   };
@@ -864,7 +876,25 @@ function normalizeRelationshipEntry(raw) {
 
 function normalizeContact(raw) {
   if (!isObj(raw) || !isoOrNull(raw.readAt)) return null;
-  return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true };
+  return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true, same: raw.same === true };
+}
+
+function normalizeScene(raw) {
+  if (!isObj(raw)) return null;
+  return {
+    lastReadAt: isoOrNull(raw.lastReadAt),
+    nextReadAt: isoOrNull(raw.nextReadAt),
+    idleSteps: int(raw.idleSteps, 0, 3, 0),
+    mode: oneOf(raw.mode, ['active', 'idle', 'asleep', 'paused'], 'active'),
+    readsToday: int(raw.readsToday, 0, 9999, 0),
+    readsDay: day(raw.readsDay),
+    ring: list(raw.ring).filter((h) => typeof h === 'string' && /^[0-9a-f]{8}$/.test(h)).slice(0, 3),
+    driftRun: int(raw.driftRun, 0, 8, 0),
+    contactRun: int(raw.contactRun, 0, 1e6, 0),
+    liveRun: int(raw.liveRun, 0, 1e6, 0),
+    badRun: int(raw.badRun, 0, 1e6, 0),
+    owed: ['body', 'relationships'].filter((k) => list(raw.owed).indexOf(k) >= 0),
+  };
 }
 
 function normalizeEngine(raw) {
@@ -896,6 +926,8 @@ function normalizeEngine(raw) {
     relationships: normalizeRelationships(raw.relationships),
     relationshipsNote: /** @type {any} */ (note(raw.relationshipsNote, 'key')),
     painkillerUntil: isoOrNull(raw.painkillerUntil),
+    scene: normalizeScene(raw.scene),
+    lastTurnHash: typeof raw.lastTurnHash === 'string' && /^[0-9a-f]{8}$/.test(raw.lastTurnHash) ? raw.lastTurnHash : null,
   };
 }
 
@@ -1908,7 +1940,7 @@ const { h } = __req("src/screen/dom.js");
 const { THEMES } = __req("src/core/state.js");
 const { APP_VERSION } = __req("src/core/constants.js");
 
-const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: ten needs, health (a rare cold, flu or upset stomach, headaches, allergy flares) and the cycle, with sleep on the schedule of the Kin’s profile. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Not yet in this version: what the Kin eats, drinks or does in the chat, and the Kin’s day while you are away. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, and the last mood. The chat is never kept.';
+const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: ten needs, health (a rare cold, flu or upset stomach, headaches, allergy flares) and the cycle, with sleep on the schedule of the Kin’s profile. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin is read every 15 minutes while you chat, less often when the chat is quiet (up to 90 minutes apart), never while it sleeps or while you pause it. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Not yet in this version: what the Kin eats, drinks or does in the chat, and the Kin’s day while you are away. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, and the last mood. The chat is never kept.';
 
 function themePicker(v) {
   const pickTheme = (ev) => { v.ui.applyTheme(ev.target.value); v.store.saveSettings({ theme: ev.target.value }); };
@@ -1957,6 +1989,7 @@ function renderStatus(v, kin) {
         renderMood(v, kin, entry),
         renderUpdate(v, entry, busy),
         renderProblem(v, kin, entry, busy),
+        renderReading(v, kin, entry),
         renderTelling(v, kin, entry))),
     h('button', { type: 'button', class: 'link-card', 'data-key': 'open-profile', onClick: () => v.ui.go({ name: 'profile' }, 'back') },
       h('span', {}, `${possessive(kin.name)} profile`), h('span', { class: 'chev' }, icon('chevron', { size: 18 }))),
@@ -2074,6 +2107,18 @@ function renderUpdate(v, entry, busy) {
   ];
 }
 
+function renderReading(v, kin, entry) {
+  const paused = v.S.settings.scenePaused;
+  const sc = entry.engine && entry.engine.scene;
+  const n = sc ? sc.readsToday : 0;
+  return h('div', { class: 'box', role: 'group', 'aria-labelledby': 'reading-title' },
+    h('div', { class: 'box-head' }, h('span', { id: 'reading-title' }, 'Reading the chat'), h('span', { class: `state${paused ? '' : ' on'}`, 'data-testid': 'reading-state' }, paused ? 'Paused' : 'Running')),
+    h('label', { class: 'check' },
+      h('input', { type: 'checkbox', 'data-key': 'scene-paused', checked: paused || undefined, onChange: (ev) => v.store.saveSettings({ scenePaused: ev.target.checked }) }),
+      h('span', {}, `Pause: no reads of ${kin.name} and no notes`)),
+    h('p', { class: 'help', 'data-testid': 'reads-today' }, `${paused ? 'Paused: the needs still change with time. ' : `Every ${CHECK_EVERY_MIN} min while you chat, then up to 90 min apart; every 2 h while ${kin.name} sleeps. `}Reads today: ${n}.`));
+}
+
 function renderTelling(v, kin, entry) {
   const on = v.S.settings.tellBody;
   return h('div', { class: 'box', role: 'group', 'aria-labelledby': 'telling-title' },
@@ -2088,4 +2133,4 @@ return { renderStatus, renderTop };
 
 __req("src/screen/main.js").boot();
 })();
-// end of KinState screen 0.8.0
+// end of KinState screen 0.9.0

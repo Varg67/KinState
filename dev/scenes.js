@@ -216,5 +216,38 @@ export const ANSWERS = {
     health: 'healthy',
   }),
   again: '{"desire":"low"}',
-  mood: '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again","last_from_person":0}',
+  mood: '{"mood":"irritated","intensity":6,"about":"someone else","cause":"my sister cancelled our lunch again","last_from_person":0,"last_msg":{"by":"person","tail":"see you after work then"}}',
 };
+
+/** A few lines of chat the stand-in Kin quotes as the newest message, in turn (the person, then the Kin). */
+const CHAT_LINES = [
+  ['person', 'how was the rest of your day'],
+  ['kin', 'long, but better now that you are here'],
+  ['person', 'did you ever call your sister back'],
+  ['kin', 'not yet, I keep putting it off'],
+  ['person', 'want to get takeout tonight'],
+  ['kin', 'yes please, the thai place again'],
+];
+
+/**
+ * The stand-in Kin's answer to the scene read, from the text box (`text`) and the chat: `chatting`, a new newest
+ * message at every read and the person writing just now; `quiet`, the newest message as it was when the chat stopped
+ * and the person's last message growing older; `written`, the text box as it is. Not JSON: as it is (a Kin that
+ * answered in roleplay).
+ * @param {string} text @param {{ mode: string, chat: { turn: number, quietSince: number|null } , now: number }} at
+ */
+export function standInScene(text, { mode, chat, now }) {
+  let v;
+  try { v = JSON.parse(text); } catch { return text; }
+  if (!v || typeof v !== 'object' || mode === 'written') return text;
+  if (mode === 'chatting') {
+    chat.turn += 1;
+    chat.quietSince = null;
+    const [by, line] = CHAT_LINES[chat.turn % CHAT_LINES.length];
+    return JSON.stringify({ ...v, last_from_person: 0, last_msg: { by, tail: `${line} (${chat.turn})` } });
+  }
+  if (chat.quietSince === null) chat.quietSince = now;
+  const h = (now - chat.quietSince) / 3600e3;
+  const [by, line] = CHAT_LINES[chat.turn % CHAT_LINES.length];
+  return JSON.stringify({ ...v, last_from_person: h >= 48 ? 'none' : Math.round(h * 2) / 2, last_msg: { by, tail: `${line} (${chat.turn})` } });
+}

@@ -6,7 +6,7 @@ export const APP_NAME = 'KinState';
  * The app's version (package.json's, checked by a test). The screen shows it in Settings, and the run writes it to
  * status.json each time it saves, so a screen and a run from different updates are noticed.
  */
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.9.0';
 
 /** The program's two files in its Kindroid folder. One writer each: the screen writes settings, the run writes status. */
 export const SETTINGS_FILE = 'settings.json';
