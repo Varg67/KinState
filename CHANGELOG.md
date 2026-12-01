@@ -2,7 +2,18 @@
 
 O que mudou em cada versão do KinState. Os detalhes do desenho estão em `docs/especificacao-weak.md` (seção 0).
 
-## Não lançado · correções da auditoria
+## 0.7.0 · 30 nov 2026 (Fase 3c: físico e condicionamento)
+- Novo `src/core/physical.js`, do modelo calibrado do Agente 3: condicionamento (0–100, faixas sedentary/normal/active/athletic) e corpo em dois eixos (gordura e músculo) que mudam em semanas e puxam de volta ao tipo de corpo da ficha, com histerese entre os 7 tipos.
+- Ficha: estrutura óssea, tipo de corpo de partida e nível de atividade.
+- Faixas mudam os ritmos (atleta: Fome ×1,3, Sede ×1,2, Energia ×0,85) e a imunidade (×0,8 em active/athletic, uma fonte só).
+- Rotina presumida pelo perfil enquanto o chat não é lido (decisão de Calidus): planos semanais que mantêm a faixa, dia sem refeição conta como neutro, treino real substitui o presumido, o sedentário sai pra caminhar depois de 2 dias `stiff`.
+- Estados `stiff` (60 h parado; calado doente ou no pico de uma condição) e `sore` (treino intenso em Kin sedentário/normal).
+- Gravidez contada e pós-parto congelam o corpo e o condicionamento.
+- Nota `[physical]` (TTL 4 h, plano B): dor, rigidez e mudanças de semanas ("clothes fit a bit looser").
+- Revisão independente (duas rodadas): a gravidez levava o Kin a atleta pra sempre; a rotina seguia a faixa atual e o condicionamento só subia; o ritmo do corpo usava limites diferentes do modelo (108 dias em vez de 26); o treino presumido criava déficit; arquivo danificado gerava nota; treinos do dia somados inventavam força; `stiff` no pico de uma dor de cabeça.
+- 368 testes (356 da Fase 3c + 12 das correções da auditoria).
+
+### Correções da auditoria (publicadas na main antes da Fase 3c, entram na 0.7.0)
 
 - O runtime interrompe a gravação se `status.json` estiver inválido ou desaparecer durante a execução. A atualização de um Kin preserva os outros registros.
 - Uma rodada atrasada não sobrescreve o estado salvo por uma execução mais recente. Notas já aceitas são registradas antes da leitura do humor, reduzindo os reenvios após falha na gravação final.

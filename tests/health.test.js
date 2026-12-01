@@ -225,7 +225,9 @@ test('health: lifestyle flags, recovery speed and headache triggers come from th
   assert.equal(lifestyleFlags({ state: {}, atMs: at, balance: 'strong_deficit', intake: 2 }).badHabits, true);
   assert.equal(lifestyleFlags({ state: { hungoverUntil: '2026-11-30T14:00:00Z' }, atMs: at }).badHabits, true);
   assert.equal(lifestyleFlags({ state: { overtrainedAt: '2026-11-29T10:00:00Z' }, atMs: at }).overtraining, true);
-  assert.equal(lifestyleFlags({ state: { lastExercise: { at: '2026-11-30T10:00:00Z', intensity: 'moderate' } }, atMs: at }).activeRoutine, true);
+  // Phase 3c: the active routine is the fitness band (active or athletic), not a single recent workout.
+  assert.equal(lifestyleFlags({ state: { lastExercise: { at: '2026-11-30T10:00:00Z', intensity: 'moderate' } }, atMs: at }).activeRoutine, false);
+  assert.equal(lifestyleFlags({ state: { physical: { band: 'active' } }, atMs: at }).activeRoutine, true);
 
   assert.equal(recoverySpeed({ asleep: true, state: {}, atMs: at }), 1.3);
   assert.equal(recoverySpeed({ asleep: false, state: {}, atMs: at }), 1.0);

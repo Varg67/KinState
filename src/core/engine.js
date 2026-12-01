@@ -4,8 +4,9 @@
 import { NEEDS, CONDITIONS, bandOf, factOf, uiVal, alcoholStateOf, isCondition } from './needs.js';
 import { zonedParts, minutesOfDay, clockMinutes, dayKey, daysBetween, startOfDay } from './time.js';
 import { oneLine } from './state.js';
-import { INFECTIONS, dailyHealth, healthRolls, lifestyleFlags, recoverySpeed, advanceHealth, immuneUntilAfter, headacheTriggers, maybeHeadache, maybeAllergy } from './health.js';
+import { INFECTIONS, addDays, dailyHealth, healthRolls, lifestyleFlags, recoverySpeed, advanceHealth, immuneUntilAfter, headacheTriggers, maybeHeadache, maybeAllergy } from './health.js';
 import { stepCycle, cycleView, cycleEffects, cycleStressors, recordIntimacy, recordPregnancyTest } from './cycle.js';
+import { fitnessMult, daySession, dailyPhysical, addDayExercise, soreWindow, bodyHeld, lastMovedMs, WORKOUT_BURN } from './physical.js';
 
 /** @import { Profile, Engine } from './state.js' */
 
@@ -438,6 +439,9 @@ export function rateOf(id, m) {
     }
   }
 
+  // The fitness band (Physical): Hunger, Energy awake and Thirst.
+  const fit = fitnessMult(s.physical, id);
+  if (fit) apply(fit.label, fit.mult);
   if (sick) {
     const effect = HEALTH_EFFECTS[sick.condition][id];
     if (effect) apply(CONDITIONS[sick.condition], strength(effect, sick.stage));
@@ -524,15 +528,22 @@ export function cycleOn(date, profile, tz, cs = null) {
 
 // ------------------------------------------------------------ ingestion & event helpers
 
-/** Computes the 5-step daily energy balance from dailyIntake vs appetite-scaled demand. */
-export function computeDailyBalance(dailyIntake, profile, { fitnessMult = 1.0, workoutPts = 0 } = {}) {
-  const demand = 10 * (APPETITE_MULT[profile.appetite] ?? 1.0) * fitnessMult + workoutPts;
-  const diff = (dailyIntake || 0) - demand;
+/**
+ * Computes the 5-step daily energy balance from dailyIntake vs the demand: 10 × appetite × the fitness band's Hunger
+ * multiplier (`fitnessMult`), plus what the day's session burned (`workoutPts`, physical.js WORKOUT_BURN).
+ */
+export function computeDailyBalance(dailyIntake, profile, opts = {}) {
+  const diff = (dailyIntake || 0) - dailyDemand(profile, opts);
   if (diff <= -3.5) return 'strong_deficit';
   if (diff <= -1.5) return 'mild_deficit';
   if (diff < 1.5) return 'balanced';
   if (diff < 3.5) return 'mild_surplus';
   return 'strong_surplus';
+}
+
+/** The day's demand in Hunger points: 10 × appetite × the fitness band's Hunger multiplier + the day's burn. */
+export function dailyDemand(profile, { fitnessMult = 1.0, workoutPts = 0 } = {}) {
+  return 10 * (APPETITE_MULT[profile.appetite] ?? 1.0) * fitnessMult + workoutPts;
 }
 
 /** Applies a consumed meal/snack to values and engine state. */
@@ -735,8 +746,8 @@ const EXERCISE_MENTAL = 10;
 /**
  * Applies a workout: Energy by intensity; moderate and intense also sweat and take Thirst at once; any workout makes
  * Hunger and Thirst drop faster for a while. Its +Mental (light and moderate only: an intense one leaves no headroom)
- * is gated on `snapshot`, so the workout's own Energy cost does not halve it. `focus` is only kept, for the future
- * Physical subsystem. An unknown intensity applies nothing.
+ * is gated on `snapshot`, so the workout's own Energy cost does not halve it. The workout (with its `focus`) is the
+ * day's session for Physical, in place of the presumed one. An unknown intensity applies nothing.
  * @returns {boolean} whether it was applied
  */
 export function applyExercise({ values, state, intensity, focus = 'general', at, snapshot = { ...values } }) {
@@ -754,6 +765,11 @@ export function applyExercise({ values, state, intensity, focus = 'general', at,
     values.mental = round(clamp(values.mental + EXERCISE_MENTAL * mentalGainMult(snapshot, state), 0, 100), 6);
   }
   state.lastExercise = { at: at.toISOString(), intensity, focus: EXERCISE_FOCUSES.includes(focus) ? focus : 'general' };
+  // Physical: the day's accounting takes this workout instead of the presumed one; an intense one of a sedentary or
+  // normal Kin leaves it sore the next day.
+  state.dayExercise = addDayExercise(state.dayExercise, intensity, state.lastExercise.focus);
+  const sore = soreWindow(state.physical, intensity, at);
+  if (sore) { state.soreFrom = sore.soreFrom; state.soreUntil = sore.soreUntil; }
   // Overtraining (spec 12.2, rule 2): an intense workout started with Energy under 25 raises the health risks.
   if (intensity === 'intense' && snapshot.energy !== undefined && uiVal(snapshot.energy) < 25) state.overtrainedAt = at.toISOString();
   return true;
@@ -911,29 +927,42 @@ function activeCaffeineCrashRate(state, t, dt) {
 
 /**
  * The work of each new calendar day, run at the midnight rollover inside simulate's step loop, once per day crossed
- * and in order: a Kin away for 3 days gets 3 turns. Later subsystems (cycle, physical, relationships) add their daily
- * step here. Mutates `state`; returns the health after the day's draw.
+ * and in order: a Kin away for 3 days gets 3 turns. Each subsystem adds its daily step here: health, then the cycle,
+ * then the physical step. Mutates `state`; returns the health after the day's draw.
  */
 function newDay({ day, state, health, profile, kinId, at }) {
   const healthBefore = health;
-  // 1. The 5-step energy balance of the day that ended (partial days under 18 h tracked are skipped).
+  // The day that ended, as it ended: ill (an infection), pregnant (told) or after giving birth (the cycle before its
+  // step).
+  const sick = Boolean(healthBefore && INFECTIONS.indexOf(healthBefore.condition) >= 0);
+  const held = bodyHeld(state.cycleState || null);
+  // 0. Its session for Physical: a workout read from a scene, else (a real run only) the presumed routine.
+  const session = daySession({ real: state.dayExercise, phys: state.physical, profile, kinId, day: addDays(day, -1), sick, held, movedMs: lastMovedMs(state), endMs: at.getTime() });
+  // 1. The 5-step energy balance of the day that ended (partial days under 18 h tracked are skipped). Only a real
+  //    workout burns: a presumed one has no matching Hunger rise until "the day while away" exists.
   const intake = state.dailyIntake || 0;
   let balance = null;
+  let net = null;
   if ((state.dayTrackedMin || 0) >= 18 * 60) {
-    balance = computeDailyBalance(intake, profile);
+    const fit = fitnessMult(state.physical, 'hunger');
+    const opts = { fitnessMult: fit ? fit.mult : 1, workoutPts: session && session.real ? WORKOUT_BURN[session.kind] : 0 };
+    balance = computeDailyBalance(intake, profile, opts);
+    net = intake - dailyDemand(profile, opts);
     state.lastBalanceStep = balance;
   }
   state.dailyIntake = 0;
   state.dayTrackedMin = 0;
   // 2. Health: the one passive draw of the day (only for a real run: projections pass no kinId and draw nothing). An
   //    illness drawn now is dated from the start of the day (`at`), whatever minute the run crossed midnight at.
-  if (!kinId) return health;
+  if (!kinId) { state.dayExercise = null; return health; }
   const flags = lifestyleFlags({ state, atMs: at.getTime(), balance, intake });
   const after = dailyHealth({ kinId, day, health, immuneUntil: state.immuneUntil, profile, flags, at });
   // 3. The cycle, after health so the stress delay sees the day's illness: a new cycle's draws, the stress delay
   //    before ovulation, a pregnancy told after 21 days late, labor, postpartum's end.
   const stressors = cycleStressors({ healthBefore, healthAfter: after, balance, intake, state, flags });
   state.cycleState = stepCycle(state.cycleState || null, { profile, kinId, day, stressors });
+  // 4. Physical: fitness, the body's slow drift toward its set-point, the stiff clock and the long-term changes.
+  dailyPhysical({ state, profile, at, net, intake, session, sick, held });
   return after;
 }
 

@@ -8,6 +8,7 @@
 // Pure: no Node.
 import { dailyRng } from './rng.js';
 import { stageOf, illnessDays } from './needs.js';
+import { isFit } from './physical.js';
 
 export const INFECTIONS = ['cold', 'flu', 'stomach'];
 /** The passive daily chance of an infection before the profile and lifestyle multipliers. */
@@ -16,6 +17,7 @@ export const IMMUNITY_CHANCE = { weak: 1.5, normal: 1.0, strong: 0.6 };
 export const IMMUNITY_DUR = { weak: 1.25, normal: 1.0, strong: 0.8 };
 export const LIFESTYLE = { sleepDebt: 2.0, badHabits: 1.5, overtraining: 1.4 };
 export const LIFESTYLE_CAP = 3.0;
+/** Fitness band active or athletic (physical.js): the infection chance ×0.8 (spec C3.2, "Imunidade × 0.8"). */
 export const ACTIVE_ROUTINE = 0.8;
 /** Which infection the daily draw gives: cold 55 %, stomach 25 %, flu 20 %. */
 export const ONSET_MIX = [['cold', 0.55], ['stomach', 0.80], ['flu', 1]];
@@ -125,17 +127,17 @@ export function advanceHealth(health, hours, speed) {
  *   badHabits     the day's balance a strong surplus, or a strong deficit with meals actually recorded; or heavy
  *                 drinking (3.5 units or more at the peak, or a hangover in the last 24 h)
  *   overtraining  an intense workout started with Energy under 25 in the last 72 h
- *   activeRoutine a moderate or intense workout in the last 72 h
+ *   activeRoutine the fitness band is active or athletic (Physical, the one source of the ×0.8: a single workout no
+ *                 longer counts on its own, so the two are never applied together)
  */
 export function lifestyleFlags({ state = {}, atMs, balance = null, intake = 0 }) {
-  const ex = state.lastExercise;
   const heavyDrinking = (state.alcoholPeakUnits || 0) >= 3.5 || (state.alcoholUnits || 0) >= 3.5
     || since(state.hungoverUntil, atMs) <= 24 * H;
   return {
     sleepDebt: state.lastNightSleepHours != null && state.lastNightSleepHours < 6,
     badHabits: balance === 'strong_surplus' || (balance === 'strong_deficit' && intake > 0) || heavyDrinking,
     overtraining: since(state.overtrainedAt, atMs) <= 72 * H,
-    activeRoutine: Boolean(ex && ex.intensity !== 'light' && since(ex.at, atMs) <= 72 * H),
+    activeRoutine: isFit(state.physical),
   };
 }
 

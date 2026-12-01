@@ -8,7 +8,7 @@ import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
 import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildMoodQuestion, buildCorrection } from '../src/core/prompts.js';
 import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readMood } from '../src/core/mood.js';
-import { bodyNote, cycleNote, cycleText, healthNote, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS } from '../src/core/notes.js';
+import { bodyNote, cycleNote, cycleText, healthNote, physicalNote, physicalText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS } from '../src/core/notes.js';
 import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking } from '../src/core/tracker.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
@@ -159,7 +159,7 @@ async function tellAndRead(ctx, who, moved, base, now) {
 }
 
 /**
- * Sends the body, health and cycle notes if allowed (`settings.tellBody`), in that order.
+ * Sends the body, health, cycle and physical notes if allowed (`settings.tellBody`), in that order.
  * @param {Ctx} ctx @param {Who} who @param {Entry} entry @param {Date} now
  * @returns {Promise<Entry>}
  */
@@ -168,11 +168,13 @@ async function tellNotes(ctx, who, entry, now) {
   const body = bodyNote({ needs: entry.needs, note: engine.bodyNote, bladderToldAt: engine.bladderToldAt, engine, now, tz: ctx.tz });
   const health = healthNote({ health: entry.health, note: engine.healthNote, now });
   const cycle = cycleNote({ cycle: entry.cycle, note: engine.cycleNote, now });
+  const physical = physicalNote({ physical: entry.physical, note: engine.physicalNote, now });
   // Healthy again, or out of any cycle phase: the last note is forgotten (it lapses by itself), so the next one is
   // told at once.
   let e = !entry.health && engine.healthNote ? { ...entry, engine: { ...engine, healthNote: null } } : entry;
   if (!cycle && engine.cycleNote && !cycleText(entry.cycle)) e = { ...e, engine: { .../** @type {any} */ (e.engine), cycleNote: null } };
-  if (!body && !cycle && !health) return e;
+  if (!physical && engine.physicalNote && !physicalText(entry.physical)) e = { ...e, engine: { .../** @type {any} */ (e.engine), physicalNote: null } };
+  if (!body && !cycle && !health && !physical) return e;
   const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
   if (!settings.ok || !settings.value.tellBody) return e;
   if (body && await tell(ctx, who, body.text, BODY_KEY, BODY_TTL_HOURS)) {
@@ -207,6 +209,9 @@ async function tellNotes(ctx, who, entry, now) {
   }
   if (cycle && await tell(ctx, who, cycle.text, CYCLE_KEY, CYCLE_TTL_HOURS)) {
     e = { ...e, tellsToday: e.tellsToday + (cycle.changed ? 1 : 0), engine: { .../** @type {any} */ (e.engine), cycleNote: { key: cycle.key, at: now.toISOString() } } };
+  }
+  if (physical && await tell(ctx, who, physical.text, PHYSICAL_KEY, PHYSICAL_TTL_HOURS)) {
+    e = { ...e, tellsToday: e.tellsToday + (physical.changed ? 1 : 0), engine: { .../** @type {any} */ (e.engine), physicalNote: { key: physical.key, at: now.toISOString() } } };
   }
   return e;
 }

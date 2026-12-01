@@ -37,6 +37,7 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {CycleEntry|null} cycle
  * @property {{ kind: 'pregnancy'|'postpartum', told: boolean }|null} cycleHeld a pregnancy or postpartum under way,
  *   kept even with the cycle off or the dates edited (for the profile's warning)
+ * @property {PhysicalEntry|null} physical fitness band and body for the screen and the [physical] note
  * @property {{ mood: string, intensity: number, about: string, cause: string, at: string|null }|null} mood
  * @property {{ from: string|null, to: string|null, toldAt: string|null, items: AwayItem[], alsoSent: string[] }|null} away
  * @property {number} tellsToday notes told to the Kin today (kin tell)
@@ -132,6 +133,13 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * @property {string|null} bladderToldAt
  * @property {{ key: string, at: string }|null} cycleNote the last [cycle] note (its text) and when
  * @property {import('./cycle.js').CycleState|null} cycleState the evolving cycle (seeded from the profile)
+ * @property {import('./physical.js').Physical|null} physical fitness, the body's two axes and shape, the stiff clock
+ *   and the long-term changes (seeded from the profile)
+ * @property {{ intensity: 'light'|'moderate'|'intense', strength: boolean }|null} dayExercise today's workouts read
+ *   from scenes, for the day's physical accounting (the hardest; strength if any was)
+ * @property {string|null} soreFrom sore muscles from then (12 h after an intense workout of a sedentary/normal Kin)
+ * @property {string|null} soreUntil until then (30 h)
+ * @property {{ key: string, at: string }|null} physicalNote the last [physical] note (its text) and when
  */
 /**
  * The cycle on the person's day, for the screen and the notes. `pregnancy` is the body's truth, shown to the person;
@@ -139,6 +147,13 @@ import { NEED_IDS, MOODS, MOOD_ABOUT, STAGES, STAGE_FROM, CYCLE_PHASES, clampVal
  * `cramps`: 0 none, 1 cramps, 2 strong cramps (the heavy days, by the profile's symptoms).
  * @typedef {{ phase: string, day: number, length: number, late: number, flow: 'heavy'|'light'|null, cramps: number,
  *   pregnancy: { week: number, trimester: number, told: boolean }|null, postpartumWeek: number|null }} CycleEntry
+ */
+
+/**
+ * The physical state on the screen: `fitness` 0–100 and its band, the shape now and the profile's (the set-point),
+ * stiff and sore now, and the long-term changes still told (looser, tighter, toned, less_toned, fitter, less_fit).
+ * @typedef {{ band: string, fitness: number, shape: string, setPoint: string, stiff: boolean, sore: boolean,
+ *   trend: string[] }} PhysicalEntry
  */
 
 export const THEMES = { warm: 'Warm (Kindroid)', sage: 'Sage' };
@@ -161,6 +176,9 @@ export const CHOICES = {
   contraception: ['none', 'pill', 'iud'],
   fertility: ['lower', 'usual', 'higher'],
   libido: ['none', 'low', 'medium', 'high'],
+  frame: ['narrow', 'medium', 'broad'],
+  bodyShape: ['slender', 'lean', 'average', 'curvy_soft', 'athletic_muscular', 'stocky', 'plus_size'],
+  activityLevel: ['sedentary', 'normal', 'active', 'athletic'],
   relation: ['friend', 'partner', 'family', 'other'],
 };
 
@@ -171,7 +189,8 @@ export const CHOICES = {
  *   appetite: string, hydration: string, alcoholTolerance: string, neatness: string, immunity: string,
  *   allergies: string, cycle: boolean, cycleLength: number, lastPeriod: string|null, symptoms: string,
  *   periodLibido: string, contraception: string, fertility: string, pregnancyEnabled: boolean,
- *   libido: string, relation: string, bladderAccidents: boolean }} Profile
+ *   libido: string, relation: string, bladderAccidents: boolean, frame: string, bodyShape: string,
+ *   activityLevel: string }} Profile
  */
 /** @type {Profile} */
 export const PROFILE_DEFAULTS = {
@@ -184,6 +203,7 @@ export const PROFILE_DEFAULTS = {
   cycle: false, cycleLength: 28, lastPeriod: null,
   symptoms: 'moderate', periodLibido: 'drops', contraception: 'none', fertility: 'usual', pregnancyEnabled: false,
   libido: 'medium', relation: 'friend', bladderAccidents: false,
+  frame: 'medium', bodyShape: 'average', activityLevel: 'normal',
 };
 
 /**
@@ -475,6 +495,10 @@ function normalizeEngineBody(raw) {
     postWorkoutHungerUntil: isoOrNull(o.postWorkoutHungerUntil),
     lastNightSleepHours: o.lastNightSleepHours != null && Number.isFinite(Number(o.lastNightSleepHours)) && Number(o.lastNightSleepHours) >= 0 ? nonNeg(o.lastNightSleepHours, 48, 2) : null,
     overtrainedAt: isoOrNull(o.overtrainedAt),
+    dayExercise: isObj(o.dayExercise) && EXERCISE_INTENSITIES.indexOf(o.dayExercise.intensity) >= 0
+      ? { intensity: o.dayExercise.intensity, strength: o.dayExercise.strength === true } : null,
+    soreFrom: isoOrNull(o.soreFrom) && isoOrNull(o.soreUntil) ? o.soreFrom : null,
+    soreUntil: isoOrNull(o.soreFrom) && isoOrNull(o.soreUntil) ? o.soreUntil : null,
   };
 }
 
@@ -541,6 +565,46 @@ function birthPair(labor, until) {
   return Math.round((ms(until) - ms(labor)) / 864e5) === 42;
 }
 
+const SHAPES = CHOICES.bodyShape;
+const FIT_BANDS = CHOICES.activityLevel; // the fitness bands have the activity levels' names
+const TREND_DIRS = { shape: ['looser', 'tighter', 'toned', 'less_toned'], band: ['fitter', 'less_fit'] };
+const axis = (v) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Math.min(100, Math.max(0, Number(v))) * 1e6) / 1e6 : null);
+
+/** The physical state (physical.js), or null when anything essential is unreadable (it then re-seeds from the profile). */
+export function normalizePhysical(raw) {
+  if (!isObj(raw)) return null;
+  const A = axis(raw.A);
+  const M = axis(raw.M);
+  const F = axis(raw.F);
+  if (A === null || M === null || F === null || SHAPES.indexOf(raw.seedShape) < 0 || FIT_BANDS.indexOf(raw.seedActivity) < 0) return null;
+  const t = isObj(raw.trend) ? raw.trend : {};
+  const trendOf = (k) => (isObj(t[k]) && TREND_DIRS[k].indexOf(t[k].dir) >= 0 && isoOrNull(t[k].at) ? { dir: t[k].dir, at: t[k].at } : null);
+  return {
+    A, M, F,
+    band: oneOf(raw.band, FIT_BANDS, F < 25 ? 'sedentary' : F < 55 ? 'normal' : F < 80 ? 'active' : 'athletic'),
+    shape: oneOf(raw.shape, SHAPES, raw.seedShape),
+    seedShape: raw.seedShape,
+    seedActivity: raw.seedActivity,
+    movedAt: isoOrNull(raw.movedAt),
+    trend: { shape: trendOf('shape'), band: trendOf('band') },
+  };
+}
+
+/** @returns {PhysicalEntry|null} */
+function normalizePhysicalEntry(raw) {
+  if (!isObj(raw) || FIT_BANDS.indexOf(raw.band) < 0) return null;
+  const dirs = [...TREND_DIRS.shape, ...TREND_DIRS.band];
+  return {
+    band: raw.band,
+    fitness: int(raw.fitness, 0, 100, 0),
+    shape: oneOf(raw.shape, SHAPES, 'average'),
+    setPoint: oneOf(raw.setPoint, SHAPES, 'average'),
+    stiff: raw.stiff === true,
+    sore: raw.sore === true,
+    trend: list(raw.trend).filter((d, i, arr) => dirs.indexOf(d) >= 0 && arr.indexOf(d) === i).slice(0, 2),
+  };
+}
+
 const FLOWS = ['heavy', 'light'];
 /** @returns {CycleEntry|null} */
 function normalizeCycleEntry(raw) {
@@ -585,6 +649,8 @@ function normalizeEngine(raw) {
     headacheDay: day(raw.headacheDay),
     allergyDay: day(raw.allergyDay),
     healthNote: /** @type {any} */ (note(raw.healthNote, 'key')),
+    physical: normalizePhysical(raw.physical),
+    physicalNote: /** @type {any} */ (note(raw.physicalNote, 'key')),
   };
 }
 
@@ -603,6 +669,7 @@ export function normalizeEntry(raw) {
     needs,
     health: normalizeHealth(e.health),
     cycle: normalizeCycleEntry(e.cycle),
+    physical: normalizePhysicalEntry(e.physical),
     cycleHeld: isObj(e.cycleHeld) && ['pregnancy', 'postpartum'].indexOf(e.cycleHeld.kind) >= 0 ? { kind: e.cycleHeld.kind, told: e.cycleHeld.told === true } : null,
     mood: normalizeMood(e.mood),
     away: normalizeAway(e.away),

@@ -3,6 +3,7 @@
 //   [body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34, last ate 4 h ago)
 //   [cycle] Period, day 1: heavy flow, cramps.
 //   [health] A cold (day 2 of 4), at its peak: runny nose, blocked nose, sneezing, low energy.
+//   [physical] Sore muscles from a hard workout.
 // Pure: no Node.
 import { NEEDS, CONDITIONS, isCondition, ALCOHOL_NOTES, alcoholStateOf, bandOf, bandWithHysteresis, factOf, needOf, uiVal } from './needs.js';
 import { isHungover, interactionPhase } from './engine.js';
@@ -16,6 +17,9 @@ export const CYCLE_TTL_HOURS = 6;
 /** Short, and sent again while still ill, so a cured illness lapses within 2 h without a clearing note. */
 export const HEALTH_KEY = 'health';
 export const HEALTH_TTL_HOURS = 2;
+/** Plan B, like the cycle: short, sent again while it holds; a long-term change is told for 24 h, then lapses. */
+export const PHYSICAL_KEY = 'physical';
+export const PHYSICAL_TTL_HOURS = 4;
 /** A note still needed is sent again this long before its ttl runs out. */
 const RENEW_BEFORE_MIN = 30;
 const BLADDER_FROM = 30;
@@ -335,4 +339,45 @@ export function healthNote({ health, note, now }) {
   const changed = !note || note.key !== key;
   if (!changed && !older(note.at, now, HEALTH_TTL_HOURS)) return null;
   return { text, key, changed };
+}
+
+/** The [physical] note's sentences, in fixed words: the short states, then the long-term changes. */
+export const PHYSICAL_PHRASES = {
+  sore: 'Sore muscles from a hard workout.',
+  stiff: 'Stiff from days without a walk or any exercise.',
+  looser: 'Clothes fit a bit looser than a few weeks ago.',
+  tighter: 'Clothes fit a bit tighter than a few weeks ago.',
+  toned: 'Noticeably more toned than a few weeks ago.',
+  less_toned: 'Noticeably less toned than a few weeks ago.',
+  fitter: 'Noticeably fitter than a few weeks ago.',
+  less_fit: 'Noticeably less fit than a few weeks ago.',
+};
+
+/**
+ * "[physical] Sore muscles from a hard workout. Clothes fit a bit looser than a few weeks ago." or null when there is
+ * nothing relevant: an ordinary day says nothing (spec 12.2, rule 6).
+ * @param {import('./state.js').PhysicalEntry|null} physical
+ */
+export function physicalText(physical) {
+  if (!physical) return null;
+  const parts = [];
+  if (physical.sore) parts.push(PHYSICAL_PHRASES.sore);
+  if (physical.stiff) parts.push(PHYSICAL_PHRASES.stiff);
+  for (const d of physical.trend || []) if (Object.prototype.hasOwnProperty.call(PHYSICAL_PHRASES, d) && d !== 'sore' && d !== 'stiff') parts.push(PHYSICAL_PHRASES[d]);
+  return parts.length ? `[physical] ${parts.join(' ')}` : null;
+}
+
+/**
+ * The physical note to send now, or null: when its words change, and again 30 min before the 4 h ttl runs out while
+ * it still holds. Nothing to tell: the last note lapses by itself (no tombstone).
+ * `changed` is false for a renewal of the same note (it does not count as a new note in tellsToday).
+ * @param {{ physical: import('./state.js').PhysicalEntry|null, note: { key: string, at: string }|null, now: Date }} input
+ * @returns {{ text: string, key: string, changed: boolean }|null}
+ */
+export function physicalNote({ physical, note, now }) {
+  const text = physicalText(physical);
+  if (!text) return null;
+  const changed = !note || note.key !== text;
+  if (!changed && !older(note.at, now, PHYSICAL_TTL_HOURS)) return null;
+  return { text, key: text, changed };
 }

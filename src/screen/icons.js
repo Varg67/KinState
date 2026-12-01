@@ -13,6 +13,7 @@ const P = {
   desire: '<path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.5-5.4 3.6-8.3.5 1.8 1.6 2.9 2.7 3.2C11.8 6.6 13.3 4.6 15 3c.4 3.4 3.5 5.9 3.5 11.2 0 4-2.7 6.8-6.5 6.8z"/>',
   // condition and mood
   health: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z"/><path d="M12 17.5v-6"/>',
+  fitness: '<path d="M3 10v4M6 7.5v9M18 7.5v9M21 10v4"/><path d="M6 12h12"/>',
   cycle: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/><circle cx="12" cy="15" r="1.2"/>',
   mood: '<circle cx="12" cy="12" r="8.5"/><path d="M9 15h6"/><path d="M9 9.8v.1M15 9.8v.1"/>', // neutral: the screen never judges a feeling
   // the day off screen

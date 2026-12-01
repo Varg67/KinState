@@ -3,6 +3,8 @@
 // first-activation steps: the JSON keys read so far, and the start of tracking. Pure: no Node, no kin calls.
 import { NEED_RULES, simulate, nextChanges, describeRate, isAsleep, isWorking, bedtimeQuality, needIdsFor } from './engine.js';
 import { stepCycle, cycleView, saneCycle, cycleEffects, isHeld } from './cycle.js';
+import { seedPhysical, physicalEntry, bodyHeld, bandWithHysteresis as fitBandWithHysteresis, resolveShapeWithHysteresis, SORE_DELAY_H, SORE_HOURS } from './physical.js';
+import { INFECTIONS } from './health.js';
 import { startingValues, NOT_READ_START } from './bootstrap.js';
 import { askedKeys } from './prompts.js';
 import { factRank, FINE } from './notes.js';
@@ -34,6 +36,7 @@ export function emptyEngine() {
     lastExercise: null, postWorkoutThirstUntil: null, postWorkoutHungerUntil: null, overtrainedAt: null,
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null, cycleState: null,
     immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
+    physical: null, dayExercise: null, soreFrom: null, soreUntil: null, physicalNote: null,
   };
 }
 
@@ -68,6 +71,10 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   if (engine.day && daysBetween(today, engine.day) > 1) engine.day = null;
   if (engine.immuneUntil && daysBetween(today, engine.immuneUntil) > 22) engine.immuneUntil = null;
   engine.cycleState = saneCycle(engine.cycleState || null, profile, today);
+  sanePhysical(engine, now);
+  // Physical: seeded from the profile on the first run with a Kin, and re-seeded (shape or activity level on its own)
+  // when the person edits either; before the time passes, so the days run with the profile as it is now.
+  if (kinId) engine.physical = seedPhysical(engine.physical || null, profile, now);
   const from = savedAt && savedAt < now ? savedAt : now;
   const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health, kinId });
   const health = run.health;
@@ -82,6 +89,10 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   const cycle = cyc ? cycleEntry(cyc, profile) : null;
   const held = isHeld(state.cycleState) ? state.cycleState : null;
   const cycleHeld = held ? { kind: held.pregnancy ? 'pregnancy' : 'postpartum', told: Boolean(held.pregnancy && held.pregnancy.told) } : null;
+  // Stiffness is not told while ill (an infection) nor during any condition at its peak (a headache, an allergy
+  // flare): spec 12.2 rule 6. The stiff clock itself only restarts for infections (physical.js).
+  const quiet = Boolean(health && (INFECTIONS.indexOf(health.condition) >= 0 || health.stage === 'peak'));
+  const physical = physicalEntry(state, now.getTime(), { ill: quiet, held: bodyHeld(state.cycleState) });
   if (asleep && state.sleepQuality === null) {
     state.sleepQuality = bedtimeQuality({
       values: run.values, health, phase: cyc && cyc.fx, profile,
@@ -127,10 +138,40 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
     health,
     cycle,
     cycleHeld,
+    physical,
     tellsToday: newDay ? 0 : entry.tellsToday,
     nextCheckAt: nextQuarter(now).toISOString(),
     engine: { ...state, at: now.toISOString(), values: run.values, asleep, day },
   };
+}
+
+/**
+ * What the physical state cannot be (a damaged or hand-edited file, or a clock that once jumped forward) is not
+ * believed: a band or shape that F, A and M do not support is read again from them (with the same hysteresis, and
+ * without a long-term note: the body did not change, the file did); a movement in the future would keep the Kin from
+ * ever getting stiff, a sore window far ahead would hold for days, and a long-term change dated ahead would be told
+ * for days. Mutates `engine`.
+ */
+function sanePhysical(engine, now) {
+  const t = now.getTime();
+  const p = engine.physical;
+  if (p) {
+    const trend = { ...p.trend };
+    for (const k of ['shape', 'band']) if (trend[k] && Date.parse(trend[k].at) > t) trend[k] = null;
+    engine.physical = {
+      ...p,
+      band: fitBandWithHysteresis(p.F, p.band),
+      shape: resolveShapeWithHysteresis(p.A, p.M, p.shape),
+      movedAt: p.movedAt && Date.parse(p.movedAt) <= t ? p.movedAt : now.toISOString(),
+      trend,
+    };
+  }
+  if (engine.soreFrom && (Date.parse(engine.soreFrom) > t + SORE_DELAY_H * 3600e3
+    || Date.parse(engine.soreUntil) - Date.parse(engine.soreFrom) !== SORE_HOURS * 3600e3)) {
+    engine.soreFrom = null;
+    engine.soreUntil = null;
+  }
+  if (engine.lastExercise && Date.parse(engine.lastExercise.at) > t) engine.lastExercise = null;
 }
 
 /**

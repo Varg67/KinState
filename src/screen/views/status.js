@@ -1,11 +1,11 @@
-// The main view: the Kin, the day off screen (if any), the ten needs, health and cycle, the Kin's mood (a mirror),
+// The main view: the Kin, the day off screen (if any), the ten needs, health, cycle and fitness, the Kin's mood (a mirror),
 // Update status, and what the Kin is told. Before the first activation is done, the first activation instead.
 import { h } from '../dom.js';
 import { icon, spinner } from '../icons.js';
 import { NEEDS, bandOf, factOf, moodLine, CONDITIONS, STAGES, CYCLE_PHASES } from '../../core/needs.js';
 import { formatClock, formatRelative } from '../../core/format.js';
 import { CHECK_EVERY_MIN } from '../../core/constants.js';
-import { avatar, squares, fact, possessive, renderProblem } from './common.js';
+import { avatar, squares, fact, possessive, renderProblem, SHAPE_WORDS } from './common.js';
 import { renderKinList } from './kinList.js';
 import { renderFirstActivation } from './bootstrap.js';
 
@@ -83,6 +83,13 @@ function cycleLine(kin, c) {
   return p && !p.told ? `${line} Pregnant, week ${p.week}: not known to ${kin.name} yet.` : line;
 }
 
+/** Fitness and body for the person: the band, the shape now against the profile's, and stiff or sore now. */
+function physicalLine(p) {
+  const shape = (s) => (SHAPE_WORDS[s] || 'Average').toLowerCase();
+  const body = p.shape === p.setPoint ? shape(p.shape) : `${shape(p.shape)} (natural: ${shape(p.setPoint)})`;
+  return `Fitness ${p.fitness} of 100, ${p.band}. Body: ${body}.${p.sore ? ' Sore muscles.' : ''}${p.stiff ? ' Stiff from days without moving.' : ''}`;
+}
+
 function renderCondition(kin, entry) {
   const rows = [];
   if (entry.health) {
@@ -91,6 +98,9 @@ function renderCondition(kin, entry) {
   }
   if (entry.cycle) {
     rows.push(fact({ iconName: 'cycle', label: 'Cycle', testid: 'cycle', value: cycleLine(kin, entry.cycle) }));
+  }
+  if (entry.physical) {
+    rows.push(fact({ iconName: 'fitness', label: 'Fitness and body', testid: 'physical', value: physicalLine(entry.physical) }));
   }
   return rows.length ? [h('h2', { class: 'section-title' }, 'Condition'), h('div', { class: 'facts' }, ...rows)] : null;
 }
