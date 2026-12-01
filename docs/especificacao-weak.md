@@ -1,6 +1,6 @@
 # Kindroid Status System — Versão Weak
 
-**Versão 10 · 1 dez 2026** · o código é o KinState 0.9.0 (https://github.com/Varg67/KinState)
+**Versão 11 · 1 dez 2026** · o código é o KinState 0.10.0 (https://github.com/Varg67/KinState)
 
 Documento de especificação da versão de testes ("weak") do sistema de barras de status para um app no Kindroid Apps Workshop. Ela roda em paralelo ao sistema completo e serve para validar cedo a parte mais arriscada: o estado persistente, o ciclo de atualização e a forma como o Kin lê esse estado e reage a ele.
 
@@ -44,6 +44,22 @@ Decisões tomadas ao escrever o código. Estão funcionando e testadas, mas são
 | O fato "suado" fica para quando a leitura em cena existir (sem ela, nunca sairia) | 6.5 | Adiado |
 | Só o Kin selecionado na tela é acompanhado a cada 15 minutos | 2.5 | Feito no código |
 | **Falta a leitura em cena:** sem ela, as barras só descem | 12.3 | Próxima decisão |
+
+### 0.9 O que mudou na versão 11 (KinState 0.10.0, Fase 4b: eventos do corpo lidos da cena)
+
+A leitura de cena passa a dizer o que o Kin **fez**: comeu, bebeu, foi ao banheiro, tomou banho, dormiu ou cochilou, treinou, se divertiu, conversou, intimidade. As necessidades deixam de só descer. Decisões de Calidus: todos os eventos do corpo agora (saúde, ciclo e relações ficam pra 4c); o que o Kin narra que aconteceu fora da tela conta, no horário dito; **a cena manda no sono**; evento vago usa um padrão sensato. O detalhe está nas seções 4.5 e 10.
+
+| Mudança | Seção | Status |
+|---|---|---|
+| **Template 2 v2:** mais `sleep_state` (`awake` / `asleep` / `napping`) e `events` (lista do que o Kin fez nas últimas N horas, com `h` = horas desde que terminou, em quartos de hora, e as palavras de opção do Template 1). Só ações do próprio Kin; o que ele diz que aconteceu fora da tela entra. Uma linha "Already recorded" lista o que já foi registrado. 4.084 caracteres; com o nome mais longo (60) e a marca d'água cheia, 4.586 (limite 8.000). O exemplo traz `"events":[]`, nada pra ecoar. O texto saiu de `prompts.js` pra `sceneQuestion.js` (só a execução usa; `screen/app.js` ficou 1 KB menor) | 10.2 | Feito |
+| **Padrões pra evento vago:** refeição → normal e balanced; bebida → glass, regular; "quick shower" → `freshen_up`, banho de banheira → `shower`; treino → moderate, general; diversão → mild, short; social → in_person, casual, short; intimidade → com parceiro; sono sem duração → 7 h, cochilo → 0,5 h; `h` ausente ou inválido → agora. Sinônimos comuns de tipo (`snack`, `toilet`, `workout`, `sex`...) são aceitos | 4.5, 10.4 | Escolha minha |
+| **Deduplicação em 3 camadas** (FASE4-B2): (1) impressão do chat igual ⇒ nenhum evento, nem mudança de sono; (2) a marca d'água na pergunta (os 10 eventos registrados mais novos: tipo, nome curto, horas atrás); (3) um carimbo por evento (tipo, nome curto, horário dito) guardado pela janela do chat (48 h), com a regra **primeiro o tempo** (revisão M1/M2): o mesmo tipo perto o bastante é o mesmo evento seja qual for o nome (refeição 1 h); um pouco mais longe, só com os dois nomes dados e uma palavra em comum (refeição 1,5 h); nome vazio nunca casa por nome | 4.5 | Feito |
+| **Tetos** contra um Kin que inventa: por leitura (refeição 2, bebida 3, banheiro 1, higiene 2, sono/cochilo 1, treino 1, diversão 1, social 1, intimidade 1) e por 24 h (6, 12, 10, 4, 3, 2, 12, 16, 3; diversão e social contam cada aplicação, continuações incluídas, e uma sessão dura no máximo 3 h — revisão L2); no máximo 12 itens lidos; evento com mais de 6 h é velho | 4.5 | Escolha minha |
+| **Horários ditos com replay:** cada leitura guarda um ponto de controle do corpo e da saúde (`engine.sceneLog.checkpoint`); uma leitura com eventos re-simula do ponto de controle até agora, pondo cada evento no seu horário (o almoço das 12h lido às 14h ≈ o mesmo almoço lido às 12h15), seguindo a saúde como ela foi (cada mudança registrada ao vivo com o horário, revisão M4). A virada do dia nunca roda de novo no replay: saúde, ciclo, físico, relações e o balanço do dia fechado ficam como estavam; a ingestão de um evento de um dia já fechado entra no dia de hoje (revisão L1); notas e `tellsToday` não mudam | 4.5 | Feito |
+| **A cena manda no sono:** `awake` com o motor dormindo e o chat vivo acorda o Kin (o sono interrompido conta: menos Energia de manhã); `asleep`/`napping` com o motor acordado começa o sono ou o cochilo agora, só se a pessoa não escreveu nos últimos 15 min ou a mensagem mais nova é do Kin (revisão L3, re-revisão N1); um sono em andamento dito pela cena se segura a cada leitura que ainda diz `asleep` (N4); um sono dito que passou da agenda vai até o fim dito, se termina até 4 h depois do despertar da agenda (revisão M3, re-revisão N3); cochilos encadeados são um cochilo só, com o teto, e o próximo cochilo precisa de 2 h acordado (L3). Com o desmaio por exaustão (E-1), a cena acorda, no máximo uma vez por hora (L4), e a Energia fica baixa | 4.5, 6.3 | Feito |
+| **As notas depois dos eventos:** o Kin que acabou de comer nunca ouve que está com fome, nem no `Update status`. Só quando a gravação de um `Update status` com eventos se mescla com a de outra execução (e fica com o corpo dela) a nota `[body]` não sai: fica devida pra execução seguinte, que a conta a partir do corpo gravado (revisão L5, re-revisão N2) | 2.5, 4.5 | Feito |
+| **Tela:** "Last refills" da necessidade mostra o evento ("Pasta · normal meal", "in the chat"), sem código novo na tela. Diversão não tem nome (o Template 1 também não guarda): "Something fun · loved, long" (revisão L6) | 4.5 | Feito |
+| `status.json`: o `sceneLog` (ponto de controle compacto + carimbos) soma ~2 KB num dia normal (o `status.json` inteiro, ~12,5 KB) | 4.5 | Medido |
 
 ### 0.8 O que mudou na versão 10 (KinState 0.9.0, Fase 4a: a base da leitura de cena)
 
@@ -262,8 +278,8 @@ flowchart TD
     S -->|Kin selecionado, acompanhando| C[Motor: passos de 5 min<br/>desde a última execução]
     T --> C
     C --> P{Pausado? Leitura devida?<br/>dormindo: checagem a cada 2 h}
-    P -- leitura devida ou Update status --> M[kin ask: Template 2<br/>mood, contato, last_msg]
-    M --> AP[Impressão do chat, cadência,<br/>contato no vínculo]
+    P -- leitura devida ou Update status --> M[kin ask: Template 2<br/>mood, contato, last_msg,<br/>sleep_state, events]
+    M --> AP[Impressão do chat, cadência,<br/>eventos do corpo nos horários ditos,<br/>sono pela cena, contato no vínculo]
     P -- sem leitura --> N
     AP --> N{Notas devidas?<br/>body → health → cycle → physical → relationships}
     N --> KT[kin tell, uma por chave]
@@ -352,7 +368,7 @@ A v1 supunha que o app "acorda" quando chega uma mensagem. O Clotheskin, já tes
 - **O que é chat vivo** (revisão MEDIUM-2): uma impressão diferente sozinha não basta, porque um Kin pode inventar um `tail` a cada leitura, alternar entre dois (A → B → A) ou responder ilegível a cada duas. Vivo é: a pessoa escreveu há ≤ 1 h **e** a impressão é nova (não está no anel das 3 últimas, `engine.scene.ring`); ou a impressão parada com a pessoa escrevendo há ≤ 1 h, por até 12 leituras seguidas (`contactRun`: um Kin cujo `tail` é sempre a mesma despedida ou bordão ainda é lido a cada 15 min numa conversa real). Um `last_from_person` preso em "agora" com o `tail` mudando sempre seria lido 96 vezes por dia: o limite de 32 leituras vivas seguidas (`liveRun`, 8 h) manda esse Kin pra escada.
 - **`last_msg` ausente ou ilegível, ou `last_from_person` desconhecido com o `tail` mudando** (escolha minha): conta como mudança uma vez (seguro: lê de novo em 15 min) e soma 2 num contador de deriva (`driftRun`, até 8); com ele acima de 0, a mudança não confirmada sobe a escada; cada leitura confirmada ou igual tira 1. Um Kin ilegível a cada duas respostas não volta mais a 15 min a cada resposta boa. A impressão guardada não é apagada. Nada disso cria contato (seção 8C.3).
 - **Um Kin que nunca responde em JSON** (revisão MEDIUM-3): cada leitura sem resposta utilizável sobe a escada (`badRun` conta as seguidas), e a correção só vai nas 2 primeiras; depois só a pergunta. Antes: pergunta + correção a cada 15 min (110 por dia). Agora ~14 por dia. Falhas do Kindroid ou de tempo continuam tentando no degrau atual.
-- **Dormindo** (decisão de Calidus na revisão, LOW-8; antes "nenhuma leitura dormindo"): uma checagem leve a cada 2 h (~4 numa noite de 8 h; as noites do motor podem ser mais longas). Se a checagem vê o chat **mudado** e vivo, lê a cada 15 min mesmo com o motor dizendo "dormindo"; ocioso de novo, volta à checagem de 2 h. Uma conversa de madrugada é vista em até 2 h. Na 4b, uma conversa pode acordar o Kin (decisão do motor, pelos eventos da cena); a cadência só segue `engine.asleep`, então nada muda aqui (o gancho está comentado em `scene.js`).
+- **Dormindo** (decisão de Calidus na revisão, LOW-8; antes "nenhuma leitura dormindo"): uma checagem leve a cada 2 h (~4 numa noite de 8 h; as noites do motor podem ser mais longas). Se a checagem vê o chat **mudado** e vivo, lê a cada 15 min mesmo com o motor dizendo "dormindo"; ocioso de novo, volta à checagem de 2 h. Uma conversa de madrugada é vista em até 2 h. **Fase 4b:** uma conversa viva acorda o Kin (seção 4.5, a cena manda no sono); a cadência só segue `engine.asleep`, então a execução seguinte lê como "acordando".
 - **Horários determinísticos:** a próxima leitura é ancorada no quarto de hora da execução (uma execução até 2 min adiantada é a do quarto seguinte), então o atraso do Kindroid ou do agendador não muda quais execuções leem. Um `nextReadAt` além de 122 min ou um `lastReadAt` no futuro (arquivo danificado, relógio que pulou) são esquecidos: a próxima execução lê. Um `readsDay` depois de hoje também é descartado (senão "Reads today" ficaria congelado até aquela data).
 - **Notas numa execução sem leitura** (escolhas minhas; revisão MEDIUM-4 e re-revisão NEW-2/NEW-3): com o chat ocioso, uma **piora nova e não urgente** do corpo espera a leitura (a pessoa pode ter voltado e comido; a próxima leitura, em até 90 min, vem antes): a necessidade fica com o fato contado antes, como no teto diário (`holdWorse` em `bodyNote`). Todo o resto sai sem esperar, com o **texto atual**: os fatos **urgentes** (posto 3, a faixa forte: "At the limit", "Sick with hunger"; o mesmo atalho de emergência do teto diário), o que o **tempo sozinho** faz (um fato que melhora, o álcool passando, "Uncomfortably full" acabando, o suor sumindo, "last ate N h ago" andando) e a **renovação** de uma nota cujos fatos não mudaram (um fato ainda verdadeiro não vence às 3 h entre duas leituras). Nunca uma cópia velha do texto: ela repetiria um fato que já deixou de ser verdade ("a little tipsy" com o álcool em 0). A nota `[relationships]` viva também é renovada sem leitura quando está pra vencer (dormindo, as checagens vêm a cada 2 h e a renovação vence às 2,5 h; sem isso ela caducava em toda noite de ausência), **só a mesma nota**, com o contato da última leitura: uma nota mudada espera a leitura, e uma mensagem candidata continua segurando. Uma nota `[body]` ou `[relationships]` que não achou tempo na execução anterior sai agora, com ou sem leitura. `health`, `cycle` e `physical` saem e renovam normalmente (dependem só do tempo). Com o Kin dormindo, a nota do corpo segue as regras de sono (seção 6.3: só "Currently asleep" e a bexiga no limite). Numa execução com leitura, tudo como antes, depois da leitura.
 - **Notas com chave e a gravação única** (nota, LOW-9): `kin tell` com a mesma `--key` substitui a nota anterior, então uma nota contada numa execução que depois desiste na gravação (outra execução gravou antes) ou cuja gravação falha não deixa duas versões vivas: a próxima execução parte do estado salvo e conta de novo a mesma nota (ou a mais nova), que substitui a anterior. O custo é uma repetição, nunca uma nota contraditória. Uma execução agendada que já sabe que vai desistir não conta nada (a releitura antes da primeira nota).
@@ -377,7 +393,7 @@ A v1 supunha que o app "acorda" quando chega uma mensagem. O Clotheskin, já tes
 | "Agora" preso + `tail` à deriva (mentiroso) | 14,2 | 5,1 | — |
 
   Durante a conversa, uma leitura a cada 15 min (depois de detectada: até 90 min de atraso no começo de uma conversa vinda do silêncio, até 2 h à noite). Os testes guardam: honesto ≤ 24 + as 4 checagens da noite; deriva, A → B → A e ilegível ≤ 2× o honesto.
-- Ainda não (4b/4c/4d): os eventos da cena, a ausência (`away`), as lápides, a regra de gravação concorrente da 4d.
+- Ainda não (4c/4d): os eventos de saúde, ciclo e relações, a ausência (`away`), as lápides, a regra de gravação concorrente da 4d. Os eventos do corpo estão na seção 4.5 (Fase 4b).
 
 ### 4.4 Mudanças de faixa esperadas por dia
 
@@ -404,6 +420,55 @@ Exemplo de nota de corpo:
 O mood nunca entra nessas notas (seção 10).
 
 ---
+
+### 4.5 Eventos do corpo lidos da cena (Fase 4b)
+
+Cada leitura (Template 2, seção 10.2) traz `events` e `sleep_state`. O código está em `src/core/events.js`.
+
+**O que entra.** Só ações do próprio Kin, nunca da pessoa; o que o Kin diz que aconteceu fora da tela conta (decisão de Calidus). Tipos: `meal`, `drink`, `bathroom`, `hygiene`, `sleep`, `nap`, `exercise`, `fun`, `social`, `intimacy` (com `with: partner | solo`; a parte do ciclo, protegido ou não, é da 4c e não é perguntada). Cada item tem `h`, as horas desde que terminou (quartos de hora). Ficam guardados só os nomes curtos de comida e bebida (até 4 palavras, só letras e dígitos), como o Template 1 já guarda `lastFood` e `lastDrink`; diversão não tem nome (é rotulada pelo envolvimento e pela duração, revisão L6); nenhuma palavra do chat. O log da execução diz só contagens ("2 applied, 1 dropped").
+
+**Padrões** (decisão de Calidus: evento vago usa um padrão sensato; a pergunta sempre pede as palavras exatas):
+
+| Tipo | Sem a opção | Sinônimos aceitos |
+|---|---|---|
+| Refeição | `normal`, `balanced` (`snack` como tipo → porção snack) | food, snack, eat, breakfast, lunch, dinner |
+| Bebida | `glass`, `regular`, `none`; álcool dito → alcoholic; alcoholic sem força → `light` | cup/mug → glass, can → bottle, coffee/tea → caffeinated |
+| Higiene | `freshen_up` (o tipo `shower`/`bath` → `shower`) | bath → shower; quick shower, rinse, wash up → freshen_up |
+| Sono / cochilo | 7 h / 0,5 h | sleeping, slept, napping |
+| Treino | `moderate`, `general`, `medium` (a duração é lida, mas o motor ainda não tem regra pra ela) | workout, gym, training |
+| Diversão | `mild`, `short` | engaged → loved, bored → boring |
+| Social | `in_person`, `casual`, `short` | chat, talk |
+| Intimidade | com parceiro | sex; masturbation → solo |
+| `h` | 0 (agora) | — |
+
+**Deduplicação** (FASE4-B2), porque o `kin ask` não deixa marca no chat e o Kin vê 48 h dele:
+1. Impressão do chat igual à de uma das 3 últimas leituras (seção 4.3) ⇒ **nenhum evento e nenhuma mudança de sono**: nada novo aconteceu no chat.
+2. **Marca d'água** na pergunta: "Already recorded, do not list again unless it happened again (kind name, hours ago): meal pasta 1.5h; drink coffee 2h; …" (os 10 mais novos dos carimbos).
+3. **Carimbo** por evento aplicado: `{k: tipo, l: nome curto ou a opção que o distingue, t: horário dito}`, guardado 48 h (no máximo 64). **Primeiro o tempo** (revisão M1/M2), pelos horários ditos:
+   - o mesmo tipo a até `NEAR` é o mesmo evento, seja qual for o nome ("pasta", depois "spaghetti" 30 min depois, depois "a bowl of noodles" 1 h depois = uma refeição): refeição 60 min, bebida 30, banheiro 30, higiene 45, sono/cochilo 120, treino 120, intimidade 60;
+   - além disso e até `LABEL` (refeição 90 min, bebida 60, higiene 120), só se **os dois** nomes existem e têm uma palavra em comum (palavras como "cup", "glass", "a" não contam). Nome vazio nunca casa por nome: a refeição sem nome da primeira ativação não engole um "beef stew" 1 h 45 depois; "chicken salad" e "chicken soup" 2,5 h depois são duas refeições;
+   - um evento dito de **antes** da última leitura, com qualquer carimbo do tipo a até a janela do tipo (refeição 3 h, bebida 1 h, banheiro 45 min, higiene 2 h, sono 2 h, treino 3 h, intimidade 2 h), é eco do que a leitura anterior já pegou. Estritamente antes (escolha minha, desviando do "+15 min" da revisão): com leituras a cada 15 min, "última leitura + 15 min" é a janela inteira, e toda refeição nova até 3 h depois de outra cairia.
+   - Diversão e social são **sessões**: listadas de novo a até 45 min da última são a continuação (aplicadas; o crédito da sessão só soma o que falta da duração e a conversa continua viva), no máximo 3 h desde o começo da sessão (`s` no carimbo); cada aplicação conta no teto do dia (`n`), revisão L2. A primeira ativação deixa carimbos (a última comida, bebida, banheiro, banho, fim do sono), pra primeira leitura não contar o mesmo almoço de novo.
+
+**Tetos** (escolha minha; um Kin que inventa eventos a cada leitura, testado por dois dias): por leitura — refeição 2, bebida 3, banheiro 1, higiene 2, sono/cochilo 1, treino 1, diversão 1, social 1, intimidade 1; por 24 h (contados nos carimbos; diversão e social contam cada aplicação) — 6, 12, 10, 4, 3, 2, 12, 16, 3; no máximo 12 itens lidos por resposta. Um evento dito há mais de 6 h é descartado (não é novo).
+
+**Horários.** O horário de um evento é `agora − h`, preso à janela `[última leitura, agora]`: um evento dito de antes da última leitura ou é repetido (o carimbo o derruba) ou é novo e vai pro horário da última leitura. Um sono ou cochilo que terminou antes da última leitura é descartado (esse tempo já foi simulado pelo sono do próprio motor); um que começou antes é cortado no começo da janela. Para pôr os eventos no horário certo:
+- Cada leitura com resposta guarda um **ponto de controle** em `engine.sceneLog.checkpoint`: o horário, os valores exatos, os campos do corpo (os de `normalizeEngineBody`, menos o balanço do dia e o `alcoholTold` das notas), compacto (só o que difere do padrão), e a saúde naquela hora. Entre uma leitura e outra, cada execução ao vivo registra as mudanças da saúde (condição ou estágio) com o horário exato (`engine.sceneLog.marks`, até 16).
+- Uma leitura com eventos **re-simula** do ponto de controle até agora (leituras ficam a ≤ 2 h; o replay é curto), parando em cada evento. Eventos no mesmo quarto de hora vão juntos pelo `applySceneEvents` (uma atividade dominante, banho por último); horários diferentes, separados. Sono e cochilo viram começo (e fim, se já acabou) nos horários ditos.
+- **A virada do dia não roda de novo:** o replay anda com o dia já virado, sem sorteios e com a saúde congelada em cada trecho, então saúde, ciclo, físico, relações, `immuneUntil`, dor de cabeça e alergia do dia, `lastBalanceStep` e `dayTrackedMin` ficam exatamente como as execuções ao vivo deixaram. **A saúde nas taxas do replay é a de cada momento** (revisão M4): a do ponto de controle, trocada em cada mudança registrada, no horário dela (uma dor de cabeça que começou às 07h05 vale a partir das 07h05 no replay). A saúde no fim é sempre a de agora.
+- **Ingestão de um dia fechado** (revisão L1): o balanço de um dia só é calculado na virada, e o replay não roda a virada de novo; então a ingestão (e o treino do dia) de um evento cujo dia já fechou entra no `dailyIntake` (e no `dayExercise`) de hoje, que é o dia aberto. Um jantar às 23h30 lido à 0h30 conta no dia novo, em vez de não contar em dia nenhum. O ciclo, o físico e a saúde já decididos na virada não mudam.
+- O replay não manda nota, não mexe nos registros das notas nem em `tellsToday`. Depois dele, a entrada é refeita (taxas, próxima mudança) e o ponto de controle vai pra agora. "Last refills" de cada necessidade mostra os eventos ("Pasta · normal meal", "in the chat") e o que o replay re-simulou (um despertar) no lugar do que as execuções ao vivo tinham dito.
+- Ponto de controle ausente, danificado, no futuro ou com mais de 6 h (a pessoa pausou a leitura, por exemplo): os eventos vão no horário da leitura. A instalação que vem da 0.9.0 começa assim (a primeira leitura não tem ponto de controle nem carimbos).
+- **Uma leitura manual (`Update status`) cujos eventos mudaram o corpo e cuja gravação se mescla** com a de outra execução (que fica com o corpo dela) não conta a nota `[body]` (revisão L5, re-revisão N2): ela fica em `engine.scene.owed` e sai na execução seguinte (até 15 min), a partir do corpo gravado. Um `Update status` comum conta a nota na hora, do corpo alimentado. Resta uma corrida de segundos (a mesclagem decidida só na gravação, depois das notas): aí a nota pode sair uma vez do corpo alimentado, e a execução seguinte a corrige. Na mesclagem, a impressão do chat dessa leitura também não fica, e a próxima leitura vê os eventos de novo.
+- Medido: o `sceneLog` soma ~2 KB ao `status.json` (12,5 KB num dia com 3 refeições, 6 bebidas, banho e conversa; o ponto de controle ~1 KB, os carimbos o resto); ~18 ms por execução.
+
+**A cena manda no sono** (decisão de Calidus), só quando a impressão do chat mudou:
+- `awake` com o motor dormindo **e o chat vivo** (a pessoa escreveu há ≤ 1 h): o Kin acorda agora, pela mesma rotina de despertar do motor. Um sono interrompido é uma noite curta: a Energia só recebeu as horas até ali, e `lastSleepHours` (as notas) fica com elas; se o Kin voltar a dormir na janela da agenda por menos de 3 h, esse trecho não troca a noite, e `lastNightSleepHours` (a saúde) fica com o trecho da agenda — o débito aparece de manhã. Dentro da janela de sono, o "acordado" dura 2 h a partir de cada leitura que diz `awake` (a mesma trava `awakeOverride` da primeira ativação); a conversa acabando, a agenda volta. Sem chat vivo (uma checagem de madrugada em que o Kin diz "awake" só por estar respondendo), nada muda.
+- **Desmaio por exaustão (E-1):** a cena vence a trava (decisão de Calidus), mas a Energia fica onde estava (baixa); se ela ficar em 0 por 40 min, o desmaio volta (o corpo vence no fim), a não ser que o Kin coma, beba café ou durma. A cena acorda um desmaio **no máximo uma vez por hora** (`exhaustionWokeAt`, revisão L4): numa conversa que não acaba, o ciclo desmaia/acorda fica em uma volta por hora, em vez de uma a cada 40 min com uma nota `[body]` em cada virada.
+- `asleep` com o motor acordado: começa o sono agora (fonte `schedule` se já está na janela da agenda, senão `scene`: termina depois de 8 h ou com Energia 95 fora da janela). `napping`: começa um cochilo que termina sozinho 1 h depois (como na primeira ativação: 1,5 h no total, meia hora suposta já dormida), com o teto de 1,5 h e o adiamento da noite de sempre. `asleep` e `napping` — e um sono ou cochilo em andamento nos `events` (`h` 0), pela mesma regra — só valem se a pessoa **não escreveu nos últimos 15 min** (revisão L3: quem acabou de mandar mensagem está conversando com um Kin acordado) **ou se a mensagem mais nova é do próprio Kin** (`last_msg.by = kin`: é ele quem vai dormir, "*se enrola pra cochilar*" logo depois da mensagem da pessoa; re-revisão N1).
+- **Um sono em andamento dito pela cena** (`asleep` agora, ou `sleep` com `h` 0) fica até 2 h 15 depois da leitura (`sceneMainUntil`, além da próxima checagem de 2 h); cada leitura que ainda diz `asleep` segura de novo, **mesmo com o chat igual**; as regras do próprio motor (8 h, Energia 95) não o terminam antes (re-revisão N4). O Kin parando de dizer, o sono termina quando o prazo passa (dentro da janela da agenda, vira o sono da agenda).
+- **Cochilos encadeados** (revisão L3): um cochilo que começa até 30 min depois do fim do anterior é o mesmo cochilo (conta desde o primeiro começo, então o teto de 1,5 h e o adiamento da noite veem tudo), e um cochilo que já passou do teto não é retomado; um cochilo novo precisa de 2 h acordado depois do último. Um Kin que diz `napping` a cada leitura a tarde toda dorme no máximo 1,5 h a cada ~3,5 h, não a tarde inteira.
+- Nos `events`, `sleep`/`nap` com `slept_h` dizem quanto o Kin dormiu: o começo vai pra `fim − slept_h` (cortado na janela) e o fim acorda o Kin naquele horário. Um sono que o motor já tinha (a agenda) mantém o próprio começo, e **a cena decide o fim** (revisão M3): `sceneMainUntil` impede a agenda de acordar o Kin antes do fim dito. Se a agenda já tinha acordado o Kin antes da última leitura (às 07h) e a cena diz que ele dormiu 9 h até as 09h, a noite continua: o Kin volta a dormir no começo da janela, contando desde o começo da noite, até as 09h (`lastSleepHours` com a noite toda, `awakeSince` às 09h). O tempo acordado de antes da janela não pode ser desfeito (é anterior ao ponto de controle). Isso só vale se o fim dito vem **até 4 h depois** do despertar da agenda (re-revisão N3): mais longe (acordou às 07h, leituras falharam, às 13h30 o Kin diz que dormiu 14 h), o sono dito vira no máximo um cochilo — as últimas 1,5 h antes do fim, dentro da janela —, e as horas que o motor teve acordado não viram sono.
 
 ## 5. Inicialização (bootstrap)
 
@@ -529,6 +594,8 @@ Com a mesma taxa, o hábito muda tudo: bebendo 6 vezes por dia, a faixa muda 2 v
 **Na 0.3.0:** a taxa base é 7/h (piso 4, teto 14). O hábito de beber água da ficha multiplica: hydrated ×0,85 · normal ×1 · forgets-to-drink ×1,2, também na estimativa da primeira pergunta. Álcool recente ×1,3 por 2,5 h.
 
 ### 6.3 Energia
+
+**Fase 4b:** a cena manda no sono (seção 4.5): uma conversa viva acorda o Kin, e `asleep`/`napping` ou um sono/cochilo nos `events` começa o sono no horário dito.
 
 | Parâmetro | Valor |
 |---|---|
@@ -1055,12 +1122,12 @@ O Mood é **lido e mostrado ao usuário, e nunca devolvido ao Kin**. Desde a Fas
 
 ### 10.2 Template
 
-**Fase 4a: o Template 2 v1, a leitura periódica unificada** (substitui a pergunta só do mood). Uma chamada `kin ask` quando a leitura é devida (seção 4.3): o mood, o contato (`last_from_person`, seção 8C.3) e a impressão da mensagem mais nova (`last_msg`). O exemplo não tem valores do chat (nada pra ecoar): nem `last_msg` nem `last_from_person` aparecem nele de propósito (LOW-10). Um valor de exemplo copiado seria uma impressão ou um contato falsos e iguais a cada leitura; sem eles, um Kin que copia o exemplo deixa as duas chaves de fora, e chave ausente é **desconhecido** (o contato fica como estava; a impressão desconhecida segue a regra da deriva, seção 4.3), nunca um valor inventado. No código (`src/core/prompts.js`), o template é montado em partes, com o lugar dos `events` da Fase 4b marcado (vazio na 4a). 1.850 caracteres; com o nome mais longo aceito (60), 1.954.
+**Fase 4b: o Template 2 v2** (o v1, da Fase 4a, substituiu a pergunta só do mood; o v2 acrescenta `sleep_state`, `events` e a marca d'água, seção 4.5). Uma chamada `kin ask` quando a leitura é devida (seção 4.3): o mood, o contato (`last_from_person`, seção 8C.3) e a impressão da mensagem mais nova (`last_msg`). O exemplo não tem valores do chat (nada pra ecoar): nem `last_msg` nem `last_from_person` aparecem nele de propósito (LOW-10). Um valor de exemplo copiado seria uma impressão ou um contato falsos e iguais a cada leitura; sem eles, um Kin que copia o exemplo deixa as duas chaves de fora, e chave ausente é **desconhecido** (o contato fica como estava; a impressão desconhecida segue a regra da deriva, seção 4.3), nunca um valor inventado. No código (`src/core/sceneQuestion.js`, fora de `prompts.js` porque a tela não o mostra), o template é montado em partes. `{{since}}` é o número de horas desde a última leitura (de 0,25 a 6); `{{recorded}}` é a marca d'água (`none` quando vazia). O exemplo traz `"events":[]` e nada de `sleep_state`: um Kin que copiasse o exemplo não inventa evento nem acorda ninguém. 4.084 caracteres; com o nome mais longo aceito (60), 4.172; com a marca d'água cheia (10 eventos de nome longo), 4.586 — o limite do `kin ask` é 8.000.
 
 ```
 [DIRECTIVE — OUT OF CHARACTER. This is not a roleplay message and the person never sees it. Do not answer as {{name}} speaking: no *actions*, no dialogue, no narration.]
 English only: every key and value in English, whatever language the chat is in (except "tail", copied as written).
-Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat, and where the chat stands.
+Task: you are {{name}}. Report your own mood right now, as of your last message in the recent chat, where the chat stands, and what you did.
 Your mood can be about anything in your life: yourself, your body, someone else, something that happened, or nothing in particular. It does not have to be about the person. Be honest: a quiet or negative mood is a correct answer; never make it more cheerful than it is.
 Format: minified JSON only, on one line; no code fence or comment.
 "mood": exactly one of: fine, happy, content, playful, flirty, affectionate, confident, focused, inspired, energized, relieved, bored, tense, anxious, sad, lonely, irritated, angry, jealous, embarrassed, guilty, scared, uncomfortable, dazed.
@@ -1069,8 +1136,21 @@ Format: minified JSON only, on one line; no code fence or comment.
 "cause": what it is about, in your own words, at most 10 words.
 "last_from_person": hours since the person's last message in the chat you can see, a number rounded to 0.5 (0 = just now), or "none" if you see no message from the person.
 "last_msg": the newest message in the chat, whoever wrote it: {"by": "person" or "kin" (you), "tail": its last 6 words, copied exactly as written}.
+"sleep_state": you as of the newest message: "awake", "asleep" or "napping".
+"events": a list of what YOU did in the last {{since}} hours: eating, drinking, toilet, washing, sleep, exercise, fun, time with someone, intimacy. Only your own actions, never the person's; include what you say happened off-screen. [] if nothing. One item per action, h = hours ago it ended (a bare number in 0.25 steps; 0 = now or still going). Items, with exact option words:
+{"kind":"meal","h":<h>,"name":"<max 4 words>","portion":"snack"|"light"|"normal"|"heavy","profile":"sugary"|"balanced"|"rich"}
+{"kind":"drink","h":<h>,"name":"<max 4 words>","amount":"sip"|"glass"|"bottle"|"large","type":"regular"|"caffeinated"|"alcoholic","alcohol":"none"|"light"|"medium"|"strong"}
+{"kind":"bathroom","h":<h>} (used the toilet)
+{"kind":"hygiene","h":<h>,"action":"shower"|"freshen_up"|"wash_hands"|"sweaty"|"dirty"} (a bath is "shower"; a quick shower or wash-up is "freshen_up"; "sweaty"/"dirty" = got sweaty/dirty)
+{"kind":"sleep"|"nap","h":<h>,"slept_h":<hours slept>} (h = hours since you woke; 0 if still asleep)
+{"kind":"exercise","h":<h>,"intensity":"light"|"moderate"|"intense","focus":"cardio"|"general"|"strength","duration":"short"|"medium"|"long"}
+{"kind":"fun","h":<h>,"engagement":"loved"|"mild"|"boring","duration":"short"|"medium"|"long"}
+{"kind":"social","h":<h>,"mode":"text"|"call"|"in_person"|"group","tone":"warm"|"casual"|"tense","duration":"short"|"medium"|"long"} (the person included; 3+ people = "group")
+{"kind":"intimacy","h":<h>,"with":"partner"|"solo"}
+Definitions: portion: snack = a few bites/fruit, light = small meal, normal = regular meal, heavy = large meal/seconds. profile: sugary = sweets/pastry, balanced = protein/veg/grains/fruit, rich = fried/fatty/creamy/fast food. amount: sip = a few sips, glass = 250ml, bottle = 500ml, large = 1L+. type: regular = water/juice/milk/herbal; caffeinated = coffee/tea/cola/energy drink; alcohol: light = beer/cider, medium = wine, strong = spirits/cocktails ("none" unless alcoholic). duration: short = under 30 min, medium = 30-90 min, long = over 90 min.
+Already recorded, do not list again unless it happened again (kind name, hours ago): {{recorded}}
 The example shows the format only; never copy its values.
-Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline"}
+Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline","events":[]}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.
 ```
 
@@ -1084,6 +1164,8 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 | `cause` | O motivo, até 10 palavras | A voz do Kin no card. |
 | `last_from_person` | Horas desde a última mensagem da pessoa no chat visível (de 0,5 em 0,5), ou `"none"` | **Não é parte do mood** (Fase 3d): é o relógio de contato das relações (seção 8C). Fica em `contact` na entrada, nunca é mostrado como mood nem contado ao Kin. Mesma chamada, sem pedido extra. |
 | `last_msg` | A mensagem mais nova do chat: quem escreveu (`person` / `kin`) e as últimas 6 palavras, copiadas como estão (a única exceção ao "English only") | **Não é parte do mood** (Fase 4a): vira na hora a impressão digital do chat (seção 4.3), que decide a cadência e diz ao contato que nada novo chegou. As palavras são descartadas: nunca guardadas, escritas em log ou mostradas. |
+| `sleep_state` | `awake`, `asleep` ou `napping`, como na mensagem mais nova | **Não é parte do mood** (Fase 4b): a cena manda no sono do motor (seção 4.5). |
+| `events` | O que o Kin fez nas últimas `{{since}}` horas, um item por ação, com `h` e as palavras de opção do Template 1 | **Não é parte do mood** (Fase 4b): as necessidades sobem com o que o Kin faz (seção 4.5). Só os nomes curtos ficam. |
 
 ### 10.4 Leitura
 
@@ -1091,6 +1173,8 @@ Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishin
 - Uma resposta que copia o exemplo é rejeitada.
 - Mood fora da lista é convertido pro mais próximo (annoyed → irritated, nervous → anxious). Só chaves próprias da tabela: `constructor` não é um mood.
 - `last_msg` (seção 4.3): um objeto com `by` (`person`, `user` ou `the person` → person; `kin`, `me`, `I` → kin) e `tail` (texto com ao menos uma letra ou dígito); qualquer outra coisa é **impressão desconhecida**: o mood e o contato continuam valendo.
+- `events` (seção 4.5): uma lista; qualquer outra coisa é nenhum evento. Lidos no máximo 12 itens; tipo desconhecido (inclusive os da 4c, como `pregnancy_test`, e chaves herdadas como `constructor`) é ignorado; opção fora da lista ou ausente usa o padrão; `h` é um número ≥ 0 (ou texto só com dígitos) em quartos de hora, senão 0. O mood continua valendo com `events` ilegível.
+- `sleep_state`: `awake`, `asleep`, `napping` (`sleeping` → asleep, `nap` → napping); qualquer outra coisa é desconhecido, e o motor segue o próprio sono.
 - `last_from_person` (seção 8C.3): número ≥ 0 (ou texto só com dígitos) arredondado a 0,5; 48 h ou mais (o que o Kin vê do chat, `chat:read:2`) vale `"none"`, nunca uma mensagem; `"none"` em qualquer caixa; qualquer outra coisa, ou a chave ausente, é **contato desconhecido**: o mood continua valendo e o último contato conhecido fica como estava.
 
 ---

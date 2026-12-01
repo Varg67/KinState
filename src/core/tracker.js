@@ -10,7 +10,7 @@ import { startingValues, NOT_READ_START } from './bootstrap.js';
 import { askedKeys } from './prompts.js';
 import { factRank, FINE } from './notes.js';
 import { dayKey, nextQuarter, daysBetween } from './time.js';
-import { normalizeEntry } from './state.js';
+import { normalizeEntry, HEALTH_MARKS_MAX } from './state.js';
 import { uiVal, bandWithHysteresis } from './needs.js';
 
 /** @import { Entry, Engine, Profile, NeedState, Bootstrap } from './state.js' */
@@ -21,7 +21,7 @@ const DESIRE_START = 100; // a Desire that appears later (the libido was none) s
 /** An engine record that knows nothing yet. @returns {Engine} */
 export function emptyEngine() {
   return {
-    at: null, values: {}, asleep: false, awakeOverride: false, awakeOverrideUntil: null, sceneWakeAt: null, bedtimeDelayMin: 0, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
+    at: null, values: {}, asleep: false, awakeOverride: false, awakeOverrideUntil: null, sceneWakeAt: null, sceneMainUntil: null, lastNapEndAt: null, lastNapSince: null, exhaustionWokeAt: null, bedtimeDelayMin: 0, sleepSource: null, sleepQuality: null, sleepSince: null, sleepStartEnergy: null,
     awakeSince: null, lastSleepHours: null, lastNightSleepHours: null, lastSleepQuality: null, zeroEnergySince: null,
     lastMealAt: null, lastFood: '', mealProfile: null, mealProfileUntil: null, stuffedUntil: null, starvingSince: null,
     dailyIntake: 0, dayTrackedMin: 0, lastBalanceStep: null,
@@ -38,7 +38,7 @@ export function emptyEngine() {
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null, cycleState: null,
     immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
     physical: null, dayExercise: null, soreFrom: null, soreUntil: null, physicalNote: null,
-    relationships: null, relationshipsNote: null, painkillerUntil: null, scene: null, lastTurnHash: null,
+    relationships: null, relationshipsNote: null, painkillerUntil: null, scene: null, lastTurnHash: null, sceneLog: null,
   };
 }
 
@@ -88,6 +88,10 @@ export function advance(entry, { profile, tz, now, kinId = null }) {
   const run = simulate({ values, state: engine, from, to: now, profile, tz, health: entry.health, kinId });
   const health = run.health;
   const state = { ...engine, ...run.state };
+  // Phase 4b: the health's changes since the last read, with their times, so a scene replay follows them (events.js).
+  if (state.sceneLog && run.healthMarks.length) {
+    state.sceneLog = { ...state.sceneLog, marks: [...(state.sceneLog.marks || []), ...run.healthMarks].slice(-HEALTH_MARKS_MAX) };
+  }
   const asleep = from.getTime() < now.getTime() || hadEngine ? Boolean(state.asleep) : isAsleep(now, profile, tz);
   // The cycle brought to today (seeded on the first run, re-seeded when the profile's seed changed, caught up after
   // a long gap); only a real run (with a Kin) keeps it. The day's stress delay ran at the rollover inside simulate.

@@ -867,8 +867,11 @@ export function applySceneEvents({ values, state, profile, health = null, events
   const exercise = of('exercise').find((e) => Object.prototype.hasOwnProperty.call(EXERCISE_ENERGY, e.intensity));
   // A workout or intimacy in the turn: washing is what ends it (trained, then showered), so it goes last. The act's
   // own sweat is the turn's only sweat: a separate "sweaty" event in the same turn is the same sweat, not a second one.
-  const washLast = Boolean(intimacy || exercise);
-  const actSweats = Boolean(intimacy) || Boolean(exercise && exercise.intensity !== 'light');
+  // Solo relief (`solo: true`) is intimacy without a partner: it only moves Desire, so it neither sweats nor makes
+  // the turn's washing go last.
+  const partnered = Boolean(intimacy && !intimacy.solo);
+  const washLast = partnered || Boolean(exercise);
+  const actSweats = partnered || Boolean(exercise && exercise.intensity !== 'light');
   const washing = (e) => e.action === 'shower' || e.action === 'freshen_up';
   let sweated = actSweats;
   for (const e of of('hygiene')) {
@@ -891,7 +894,7 @@ export function applySceneEvents({ values, state, profile, health = null, events
   }
 
   if (intimacy) {
-    applyIntimacy({ values, state, profile, kind: intimacy.kind, at, snapshot });
+    applyIntimacy({ values, state, profile, kind: intimacy.solo ? 'solo' : 'intimacy', at, snapshot });
     applied.push('intimacy');
   } else if (exercise) {
     applyExercise({ values, state, intensity: exercise.intensity, focus: exercise.focus, at, snapshot });
@@ -917,7 +920,7 @@ export function applySceneEvents({ values, state, profile, health = null, events
     for (const e of of('hygiene').filter(washing)) { applyHygiene({ values, state, action: e.action, at }); applied.push('hygiene'); }
   }
   const cycleEvents = [
-    ...(intimacy ? [{ kind: 'intimacy', protected: intimacy.protected, pillMissed: intimacy.pillMissed }] : []),
+    ...(partnered ? [{ kind: 'intimacy', protected: intimacy.protected, pillMissed: intimacy.pillMissed }] : []),
     ...of('pregnancy_test'),
   ];
   if (cycleEvents.length && applyCycleEvents({ state, profile, events: cycleEvents, at, tz, kinId })) applied.push('cycle');
@@ -999,14 +1002,24 @@ function newDay({ day, state, health, profile, kinId, at }) {
  * With `kinId`, the daily health draws run too, deterministic per Kin and day; without it (nextChanges' look ahead,
  * many tests) nothing is drawn, so a projection can never make the Kin ill.
  * @param {{ values: Object<string, number>, state: Partial<Engine>, from: Date, to: Date, profile: Profile, tz: string,
- *   health: { condition: string, stage: string }|null, kinId?: string|null }} input
- * @returns {{ values: Object<string, number>, state: Partial<Engine>, events: Event[], health: object|null }}
+ *   health: { condition: string, stage: string }|null, kinId?: string|null, frozenHealth?: boolean }} input
+ * `frozenHealth` (a scene replay, events.js): the health given holds for the whole span (no progress, no draws).
+ * `healthMarks`: a real run's health changes (condition or stage) with their times, so a replay can follow them.
+ * @returns {{ values: Object<string, number>, state: Partial<Engine>, events: Event[], health: object|null, healthMarks: Array<{ at: string, health: object|null }> }}
  */
-export function simulate({ values: start, state: start2, from, to, profile, tz, health: startHealth = null, kinId = null }) {
+export function simulate({ values: start, state: start2, from, to, profile, tz, health: startHealth = null, kinId = null, frozenHealth = false }) {
   const values = { ...start };
   const state = { ...start2 };
   const events = [];
   let health = startHealth || null;
+  const healthMarks = [];
+  const healthKey = (x) => (x ? `${x.condition}:${x.stage}` : '');
+  let lastKey = healthKey(health);
+  const markHealth = (atMs) => {
+    if (!kinId || healthKey(health) === lastKey) return;
+    lastKey = healthKey(health);
+    healthMarks.push({ at: new Date(atMs).toISOString(), health });
+  };
   let rolls = null;
   const rollsOf = (day) => {
     if (!rolls || rolls.day !== day) rolls = { day, ...healthRolls(kinId, day) };
@@ -1041,6 +1054,7 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     // Only forward: a clock that went back never runs an already-processed day again.
     if (stepDay > curDay) {
       health = newDay({ day: stepDay, state, health, profile, kinId, at: startOfDay(new Date(t), tz) });
+      markHealth(t);
       curDay = stepDay;
       phases.clear();
     }
@@ -1078,7 +1092,15 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
       }
     } else {
       const sleptMin = state.sleepSince ? (t - Date.parse(state.sleepSince)) / 60000 : 0;
-      if (state.sleepSource === 'exhaustion') {
+      if (state.sceneMainUntil) {
+        // A main sleep whose end the scene stated (events.js): neither the schedule nor the scene's own rules wake it
+        // before then; after it, awake unless the schedule's window holds.
+        if (t >= Date.parse(state.sceneMainUntil)) {
+          state.sceneMainUntil = null;
+          if (schedAsleep) state.sleepSource = 'schedule';
+          else asleep = false;
+        }
+      } else if (state.sleepSource === 'exhaustion') {
         // Fix E-1: ignore schedule wake-up until >= 3h slept AND energy >= 35
         if (sleptMin >= 180 && uiVal(values.energy ?? 0) >= 35) {
           if (schedAsleep) state.sleepSource = 'schedule';
@@ -1095,66 +1117,8 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
 
     const cyc = cycleAt(mid);
     const phase = cyc ? cyc.fx : null;
-    if (asleep && !state.asleep) {
-      state.sleepQuality = bedtimeQuality({
-        values, health, phase, profile,
-        caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits,
-        shock: shockActive(state.relationships, t), at: new Date(t),
-      });
-      state.sleepSince = new Date(t).toISOString();
-      state.sleepStartEnergy = values.energy ?? null;
-      state.zeroEnergySince = null;
-      state.bedtimeDelayMin = 0; // used up by this sleep, however it came
-    } else if (!asleep && state.asleep) {
-      const wakeAt = new Date(t);
-      const sinceMs = state.sleepSince ? Date.parse(state.sleepSince) : t;
-      const sleptMs = Math.max(0, t - sinceMs);
-      const sleptMin = Math.round(sleptMs / 60000);
-      events.push(wakeEvent(state, values, wakeAt));
-      // A nap (a scene sleep with a wake time) that ran past the ceiling was real sleep: the night starts later.
-      // It is counted as sleep below like any other (3 h or more resets the awake clock and the caffeine doses), but
-      // last night's hours and quality stay what they were: the notes say "slept N h last night".
-      const nap = state.sleepSource === 'scene' && Boolean(state.sceneWakeAt);
-      if (nap && sleptMin > NAP_CEILING_MIN) {
-        state.bedtimeDelayMin = Math.min(MAX_BEDTIME_DELAY_MIN, sleptMin - NAP_CEILING_MIN);
-      }
-
-      if (sleptMin >= 180) {
-        state.awakeSince = wakeAt.toISOString();
-        if (!nap) state.lastSleepHours = round(sleptMin / 60, 2);
-        state.caffeineLoan = 0;
-        state.caffeineCrashAt = null;
-        state.caffeineDosesSinceSleep = 0;
-      } else if (state.awakeSince) {
-        const shifted = Math.min(t, Date.parse(state.awakeSince) + 2 * sleptMs);
-        state.awakeSince = new Date(shifted).toISOString();
-      } else {
-        state.awakeSince = wakeAt.toISOString();
-      }
-
-      // Fix T-3: Hangover scheduled on wake after >= 2h sleep with session peak >= 3.5u
-      if (sleptMin >= 120) {
-        if ((state.alcoholPeakUnits || 0) >= 3.5) {
-          const soberMs = (state.alcoholUnits || 0) >= 0.8 ? (((state.alcoholUnits || 0) - 0.8) / 0.9) * 3600e3 : 0;
-          state.hungoverUntil = new Date(t + soberMs + 5 * 3600e3).toISOString();
-          if (values.thirst !== undefined) values.thirst = clamp(values.thirst - 15, 0, 100);
-          if (values.mental !== undefined) values.mental = Math.min(values.mental, HANGOVER_MENTAL_MAX);
-          state.alcoholPeakUnits = 0;
-        } else {
-          state.alcoholPeakUnits = round(state.alcoholUnits || 0, 6);
-        }
-      }
-
-      // Last night's main sleep, for health: only a sleep on the profile's schedule (a collapse that ran into the night
-      // became one); a daytime collapse from exhaustion or a nap in the chat is not a night's sleep.
-      if (state.sleepSource === 'schedule') state.lastNightSleepHours = round(sleptMin / 60, 2);
-      if (!nap) state.lastSleepQuality = state.sleepQuality ?? state.lastSleepQuality ?? null;
-      state.sleepQuality = null;
-      state.sleepSince = null;
-      state.sleepStartEnergy = null;
-      state.sleepSource = null;
-      state.sceneWakeAt = null;
-    }
+    if (asleep && !state.asleep) beginSleep(state, values, t, { health, phase, profile });
+    else if (!asleep && state.asleep) endSleep(state, values, t, events);
     state.asleep = asleep;
 
     // Asleep inside the crash window, sleep absorbs that share of the loan; awake, the rest is felt as Energy.
@@ -1225,7 +1189,9 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
     }
 
     // Health moves on: the illness's progress, then (healthy, in a real run) the day's one headache and allergy check.
-    if (health) {
+    if (frozenHealth) {
+      // a replay: the health as it was then, given by the caller
+    } else if (health) {
       const speed = recoverySpeed({ asleep, state, values, health, atMs: t + dt });
       const moved = advanceHealth(health, hours, speed);
       if (moved.cured && INFECTIONS.indexOf(health.condition) >= 0 && kinId) state.immuneUntil = immuneUntilAfter(kinId, stepDay);
@@ -1246,6 +1212,7 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
         health = maybeAllergy({ rolls: rollsOf(stepDay), profile, at });
       }
     }
+    markHealth(t + dt);
     t = stepEnd;
     stepDay = limitDay;
     if (t === limit) limit = Math.min(limit + STEP_MS, end);
@@ -1255,13 +1222,93 @@ export function simulate({ values: start, state: start2, from, to, profile, tz, 
   if (end > from.getTime() && dayKey(new Date(end), tz) > curDay) {
     const endDay = dayKey(new Date(end), tz);
     health = newDay({ day: endDay, state, health, profile, kinId, at: startOfDay(new Date(end), tz) });
+    markHealth(end);
     curDay = endDay;
   }
 
   for (const id of ids) values[id] = round(values[id], 6);
   if (state.caffeineLoan) state.caffeineLoan = round(state.caffeineLoan, 6);
   state.day = curDay;
-  return { values, state, events, health };
+  return { values, state, events, health, healthMarks };
+}
+
+/**
+ * A sleep that starts at `t` (ms): the quality worked out at bedtime, the clocks of this sleep. `state.sleepSource`
+ * is set by the caller (the schedule, exhaustion, or the scene). Mutates `state` (and sets it asleep).
+ * @param {Partial<Engine>} state @param {Object<string, number>} values @param {number} t
+ * @param {{ health: { condition: string, stage: string }|null, phase: string|null, profile: Profile }} at
+ */
+export function beginSleep(state, values, t, { health, phase, profile }) {
+  state.sleepQuality = bedtimeQuality({
+    values, health, phase, profile,
+    caffeineAt: state.caffeineAt, alcoholAt: state.alcoholAt, alcoholUnits: state.alcoholUnits,
+    shock: shockActive(state.relationships, t), at: new Date(t),
+  });
+  state.sleepSince = new Date(t).toISOString();
+  state.sleepStartEnergy = values.energy ?? null;
+  state.zeroEnergySince = null;
+  state.bedtimeDelayMin = 0; // used up by this sleep, however it came
+  state.asleep = true;
+}
+
+/**
+ * A sleep that ends at `t` (ms): the wake event, the awake clock, last night's hours and quality, the hangover.
+ * Mutates `state` (and sets it awake) and `values`; pushes the wake event to `events`.
+ * @param {Partial<Engine>} state @param {Object<string, number>} values @param {number} t @param {Event[]} events
+ */
+export function endSleep(state, values, t, events) {
+  const wakeAt = new Date(t);
+  const sinceMs = state.sleepSince ? Date.parse(state.sleepSince) : t;
+  const sleptMs = Math.max(0, t - sinceMs);
+  const sleptMin = Math.round(sleptMs / 60000);
+  events.push(wakeEvent(state, values, wakeAt));
+  // A nap (a scene sleep with a wake time) that ran past the ceiling was real sleep: the night starts later.
+  // It is counted as sleep below like any other (3 h or more resets the awake clock and the caffeine doses), but
+  // last night's hours and quality stay what they were: the notes say "slept N h last night".
+  const nap = state.sleepSource === 'scene' && Boolean(state.sceneWakeAt);
+  // A nap is remembered (events.js): another one starting within 30 min continues it, under the same ceiling.
+  if (nap) { state.lastNapEndAt = wakeAt.toISOString(); state.lastNapSince = state.sleepSince || wakeAt.toISOString(); }
+  if (nap && sleptMin > NAP_CEILING_MIN) {
+    state.bedtimeDelayMin = Math.min(MAX_BEDTIME_DELAY_MIN, sleptMin - NAP_CEILING_MIN);
+  }
+
+  if (sleptMin >= 180) {
+    state.awakeSince = wakeAt.toISOString();
+    if (!nap) state.lastSleepHours = round(sleptMin / 60, 2);
+    state.caffeineLoan = 0;
+    state.caffeineCrashAt = null;
+    state.caffeineDosesSinceSleep = 0;
+  } else if (state.awakeSince) {
+    const shifted = Math.min(t, Date.parse(state.awakeSince) + 2 * sleptMs);
+    state.awakeSince = new Date(shifted).toISOString();
+  } else {
+    state.awakeSince = wakeAt.toISOString();
+  }
+
+  // Fix T-3: Hangover scheduled on wake after >= 2h sleep with session peak >= 3.5u
+  if (sleptMin >= 120) {
+    if ((state.alcoholPeakUnits || 0) >= 3.5) {
+      const soberMs = (state.alcoholUnits || 0) >= 0.8 ? (((state.alcoholUnits || 0) - 0.8) / 0.9) * 3600e3 : 0;
+      state.hungoverUntil = new Date(t + soberMs + 5 * 3600e3).toISOString();
+      if (values.thirst !== undefined) values.thirst = clamp(values.thirst - 15, 0, 100);
+      if (values.mental !== undefined) values.mental = Math.min(values.mental, HANGOVER_MENTAL_MAX);
+      state.alcoholPeakUnits = 0;
+    } else {
+      state.alcoholPeakUnits = round(state.alcoholUnits || 0, 6);
+    }
+  }
+
+  // Last night's main sleep, for health: only a sleep on the profile's schedule (a collapse that ran into the night
+  // became one); a daytime collapse from exhaustion or a nap in the chat is not a night's sleep.
+  if (state.sleepSource === 'schedule') state.lastNightSleepHours = round(sleptMin / 60, 2);
+  if (!nap) state.lastSleepQuality = state.sleepQuality ?? state.lastSleepQuality ?? null;
+  state.sleepQuality = null;
+  state.sleepSince = null;
+  state.sleepStartEnergy = null;
+  state.sleepSource = null;
+  state.sceneWakeAt = null;
+  state.sceneMainUntil = null;
+  state.asleep = false;
 }
 
 /** A sleep that ends: "Slept 7 h 30 min" with what it gave Energy. */

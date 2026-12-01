@@ -5,10 +5,12 @@
 import { ACTION, OPS, SETTINGS_FILE, STATUS_FILE, APP_VERSION, CHECK_EVERY_MIN } from '../src/core/constants.js';
 import { normalizeSettings, normalizeStatus, normalizeEntry, profileOf, oneLine } from '../src/core/state.js';
 import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
-import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildSceneQuestion, buildCorrection } from '../src/core/prompts.js';
+import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildCorrection } from '../src/core/prompts.js';
+import { buildSceneQuestion } from '../src/core/sceneQuestion.js';
+import { applySceneRead, watermark, sinceHours, checkpointOf, stampsFromBootstrap, QUIET_H } from '../src/core/events.js';
 import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readScene, contactAt } from '../src/core/mood.js';
-import { saneScene, planRead, afterRead, CORRECTIONS_UNTIL } from '../src/core/scene.js';
+import { saneScene, planRead, afterRead, CORRECTIONS_UNTIL, RECENT_H } from '../src/core/scene.js';
 import { bodyNote, renewalDue, cycleNote, cycleText, healthNote, physicalNote, physicalText, relationshipsNote, relationshipsText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS } from '../src/core/notes.js';
 import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking, withContact } from '../src/core/tracker.js';
 import { zoneOrUtc } from '../src/core/time.js';
@@ -39,7 +41,7 @@ const POST_ASK_TELLS = 2;
  * @typedef {{ ok: boolean, message: string }} Result
  * @typedef {{ ok: true, text: string } | { ok: false, kind: string, error: string }} Asked
  * @typedef {{ kin: KinApi, clock: () => Date, log: (line: string) => void, settings: import('../src/core/state.js').Settings,
- *   tz: string, retryAfterMs: number, deadline: number, statusExists: boolean, manual: boolean, asks: number, owed: string[] }} Ctx
+ *   tz: string, retryAfterMs: number, deadline: number, statusExists: boolean, manual: boolean, asks: number, owed: string[], bodyRead?: boolean }} Ctx
  */
 /** @import { Entry } from '../src/core/state.js' */
 
@@ -150,7 +152,13 @@ async function check(ctx, who, entry) {
 async function track(ctx, who, entry) {
   const now = ctx.clock();
   const started = startTracking({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now, kinId: who.id });
-  return readAndTell(ctx, who, started, entry, now);
+  // Phase 4b: the body checkpointed at the start, and what the first activation already read stamped, so the first
+  // scene read neither replays from nowhere nor counts the same lunch twice.
+  const b = entry.bootstrap;
+  const at = b && b.at && Date.parse(b.at) <= now.getTime() ? new Date(b.at) : now;
+  const engine = /** @type {any} */ (started.engine);
+  const seeded = { ...started, engine: { ...engine, sceneLog: { checkpoint: checkpointOf(engine, started.health), stamps: stampsFromBootstrap(b ? b.facts : null, at), marks: [] } } };
+  return readAndTell(ctx, who, seeded, entry, now);
 }
 
 /**
@@ -180,7 +188,13 @@ async function readAndTell(ctx, who, moved, base, now) {
   const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
   const telling = settings.ok && settings.value.tellBody && !settings.value.scenePaused && !ctx.settings.scenePaused;
   const after = ctx.clock();
-  const notes = await tellNotes(ctx, who, e, after, { telling, read: plan.read, idle: e.engine.scene.mode === 'idle', only: state === 'merges' ? RELATIONSHIPS_KEY : null });
+  // A manual read whose events changed the body and whose save merges over another run's (review L5, re-review N2):
+  // the merge keeps that run's body, so the body note is owed to the next start, which tells it from the body that
+  // was saved. A manual read that saves normally tells it now, from the fed body. (A save that turns into a merge
+  // after this test, a race of a few seconds, can still tell from the fed body once; the next start corrects it.)
+  const holdBody = state === 'merges' && Boolean(ctx.bodyRead);
+  if (holdBody && telling && ctx.owed.indexOf(BODY_KEY) < 0) ctx.owed.push(BODY_KEY);
+  const notes = await tellNotes(ctx, who, e, after, { telling, read: plan.read, idle: e.engine.scene.mode === 'idle', only: state === 'merges' ? RELATIONSHIPS_KEY : null, skip: holdBody ? BODY_KEY : null });
   // A body or relationships note that found no time goes at the next start, read or not (MEDIUM-5).
   const owed = ['body', 'relationships'].filter((k) => ctx.owed.indexOf(k) >= 0);
   const told = { ...notes, engine: { .../** @type {any} */ (notes.engine), scene: { .../** @type {any} */ (notes.engine).scene, owed } } };
@@ -230,12 +244,13 @@ function postAskReserve(ctx, entry, now) {
  *   the same live note.
  * `only`: just that key (a manual read merging over another save).
  * @param {Ctx} ctx @param {Who} who @param {Entry} entry @param {Date} now
- * @param {{ telling: boolean, read: boolean, idle: boolean, only: string|null }} how
+ * `skip`: that key is not told (a manual read whose events changed the body: the body note).
+ * @param {{ telling: boolean, read: boolean, idle: boolean, only: string|null, skip?: string|null }} how
  * @returns {Promise<Entry>}
  */
-async function tellNotes(ctx, who, entry, now, { telling, read, idle, only }) {
+async function tellNotes(ctx, who, entry, now, { telling, read, idle, only, skip = null }) {
   const engine = /** @type {import('../src/core/state.js').Engine} */ (entry.engine);
-  const wants = (key) => telling && (!only || only === key);
+  const wants = (key) => telling && (!only || only === key) && key !== skip;
   const owed = (engine.scene && engine.scene.owed) || [];
   // A start with no read while the chat is idle (MEDIUM-4, re-review NEW-3): a new, non-urgent worsening waits for
   // the read (holdWorse); urgent facts, what time alone does, and the renewal of the live facts go now. A note owed
@@ -347,17 +362,35 @@ async function readSceneOf(ctx, who, entry, runNow, reserveMs) {
   const asked = ctx.asks;
   const scene = /** @type {import('../src/core/scene.js').Scene} */ (/** @type {any} */ (engine.scene));
   // A Kin that gave no usable answer at the last reads is not sent the correction too (one more ask each time).
-  const reply = await askAndRead(ctx, who, buildSceneQuestion(who.name), readScene, reserveMs, scene.badRun < CORRECTIONS_UNTIL);
+  const question = buildSceneQuestion(who.name, { since: sinceHours(engine, runNow), recorded: watermark(engine.sceneLog, runNow) });
+  const reply = await askAndRead(ctx, who, question, readScene, reserveMs, scene.badRun < CORRECTIONS_UNTIL);
   const c = reply.ok ? reply.value.contact : null;
   const cadence = afterRead(scene, {
     now: runNow, hash: reply.ok ? reply.value.turn : null, hours: c ? (c.none ? Infinity : c.hours) : null, last: engine.lastTurnHash,
     manual: ctx.manual, answered: reply.ok, failure: reply.ok ? null : reply.kind === ERROR.ANSWER ? 'answer' : 'kindroid', asks: ctx.asks - asked,
     asleep: engine.asleep,
   });
-  const e = { ...entry, engine: { ...engine, scene: cadence.scene, lastTurnHash: cadence.lastTurnHash } };
+  let e = { ...entry, engine: { ...engine, scene: cadence.scene, lastTurnHash: cadence.lastTurnHash } };
   if (reply.ok) {
     const now = ctx.clock();
     const at = now.toISOString();
+    // Phase 4b: what the Kin did, at the times it states (events.js), before the contact and the notes, so a Kin that
+    // just ate is never told it is starving. An unchanged chat brings nothing (layer 1 of the dedup); the scene wakes
+    // the engine's sleep only while the chat is live (the person wrote within RECENT_H and the chat changed).
+    const c = reply.value.contact;
+    const live = !cadence.same && Boolean(c && !c.none && c.hours <= RECENT_H);
+    // Falling asleep or napping is believed only when the person did not just write (review L3), or when the newest
+    // message is the Kin's own: it is the one going to sleep (re-review N1).
+    const quiet = !(c && !c.none && c.hours <= QUIET_H) || reply.value.lastBy === 'kin';
+    const applied = applySceneRead(e, {
+      read: { events: reply.value.events, sleepState: reply.value.sleepState }, same: cadence.same, live, quiet,
+      now: runNow, profile: profileOf(ctx.settings, who.id), tz: ctx.tz, kinId: who.id,
+    });
+    e = applied.entry;
+    if (applied.applied || applied.dropped || applied.slept) {
+      ctx.log(`scene events: ${applied.applied} applied, ${applied.dropped} dropped${applied.slept ? `, sleep: ${applied.slept}` : ''}`);
+    }
+    if (applied.applied || applied.slept) ctx.bodyRead = true;
     // When the person last wrote (kept apart from the mood: never shown as it, never told); unknown keeps the last one.
     const read = contactAt(reply.value.contact, now);
     const contact = read ? { ...read, same: cadence.same } : entry.contact;
@@ -478,11 +511,15 @@ async function askAndRead(ctx, who, prompt, read, reserveMs = RESERVE_MS, correc
 // ---------------------------------------------------------------- saving
 
 /** The saved engine with this run's scene read: its cadence and fingerprint, its reads added to the saved count. */
-function mergeScene(saved, mine, base) {
+function mergeScene(saved, mine, base, bodyRead = false) {
   const s = saved.scene;
   const b = base && base.scene;
   const made = mine.scene.readsToday - (b && b.readsDay === mine.scene.readsDay ? b.readsToday : 0);
   const readsToday = (s && s.readsDay === mine.scene.readsDay ? s.readsToday : 0) + Math.max(0, made);
+  // Phase 4b: a read whose events changed the body cannot keep them here (the merge keeps the saved body): its
+  // fingerprint is not kept either, so the next read sees the chat as new and the events again (the saved stamps
+  // and watermark do not have them).
+  if (bodyRead) return { ...saved, scene: { ...mine.scene, ring: s ? s.ring : [], readsToday }, lastTurnHash: saved.lastTurnHash };
   return { ...saved, scene: { ...mine.scene, readsToday }, lastTurnHash: mine.lastTurnHash };
 }
 
@@ -512,7 +549,7 @@ async function save(ctx, id, entry, base, { moodOnly = false } = {}) {
     // fingerprint and the cadence) is kept too, with the reads it made added to the day's count.
     const newer = (a, b) => (a && (!b || Date.parse(a.readAt) > Date.parse(b.readAt)) ? a : b);
     let merged = { ...current, mood: entry.mood, contact: newer(entry.contact, current.contact), lastReadAt: entry.lastReadAt, error: entry.error };
-    if (merged.engine && entry.engine && entry.engine.scene) merged = { ...merged, engine: mergeScene(merged.engine, entry.engine, base.engine) };
+    if (merged.engine && entry.engine && entry.engine.scene) merged = { ...merged, engine: mergeScene(merged.engine, entry.engine, base.engine, Boolean(ctx.bodyRead)) };
     merged = withContact(merged, { profile: profileOf(ctx.settings, id), tz: ctx.tz, now: ctx.clock() });
     const told = entry.engine && base.engine && entry.engine.relationshipsNote && entry.engine.relationshipsNote !== base.engine.relationshipsNote ? entry.engine.relationshipsNote : null;
     // Another manual read that told the same note already counted it: not twice.

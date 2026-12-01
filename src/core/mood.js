@@ -4,7 +4,8 @@ import { MOODS, MOOD_ABOUT } from './needs.js';
 import { parseJsonObject } from './json.js';
 import { oneLine } from './state.js';
 import { CHAT_DAYS } from './constants.js';
-import { turnHashOf } from './scene.js';
+import { turnHashOf, turnByOf } from './scene.js';
+import { readEvents } from './events.js';
 
 /** The Kin sees this many hours of chat: an answer past it is read as the edge (a lower bound on the absence). */
 export const CONTACT_MAX_H = CHAT_DAYS * 24;
@@ -81,12 +82,14 @@ export function readMood(text) {
 
 /**
  * Template 2's answer (the scene read): readMood's, plus `turn`, the newest chat message's fingerprint (scene.js:
- * an 8-hex hash, or null when `last_msg` is missing or unusable). The message's words are hashed and dropped here.
+ * an 8-hex hash, or null when `last_msg` is missing or unusable; the message's words are hashed and dropped here),
+ * and Phase 4b's `events` and `sleepState` (events.js: options and short names only, never the chat's words).
  * @param {string} text
  */
 export function readScene(text) {
   const read = readMood(text);
   if (!read.ok) return read;
   const parsed = parseJsonObject(text);
-  return { ...read, turn: parsed.ok ? turnHashOf(parsed.value) : null };
+  const { events, sleepState } = readEvents(parsed.ok ? parsed.value : null);
+  return { ...read, turn: parsed.ok ? turnHashOf(parsed.value) : null, lastBy: parsed.ok ? turnByOf(parsed.value) : null, events, sleepState };
 }
