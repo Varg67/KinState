@@ -73,8 +73,8 @@ test('bladder bands, nextChanges and the body note (silent at 30 and up, 30-min 
   assert.deepEqual(n.bladder, { text: 'Needs the bathroom', at: '2026-11-29T15:55:00.000Z' }); // 10.5/12 h = 52.5 min
   const now = D(AT);
   assert.equal(bodyNote({ needs: allNeeds({ bladder: 35 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }), null, 'silent ≥ 30');
-  assert.equal(bodyNote({ needs: allNeeds({ bladder: 25 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Bladder: needs to go badly (25)');
-  assert.equal(bodyNote({ needs: allNeeds({ bladder: 10 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Bladder: at the limit (10)');
+  assert.equal(bodyNote({ needs: allNeeds({ bladder: 25 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Bladder: needs to go badly · You can act on this naturally in the scene or mention it if it fits.');
+  assert.equal(bodyNote({ needs: allNeeds({ bladder: 10 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Bladder: at the limit · You can act on this naturally in the scene or mention it if it fits.');
   const needs = allNeeds(); needs.bladder = needState(10, { told: { text: 'Needs to go badly', at: '2026-11-29T14:50:00Z' }, lastChargedRank: 2 });
   assert.equal(bodyNote({ needs, note: { text: 'x', at: '2026-11-29T14:50:00Z' }, bladderToldAt: '2026-11-29T14:50:00Z', engine: eng(), now, tz: UTC }), null, 'within 30-min grace');
 });

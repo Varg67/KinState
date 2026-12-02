@@ -92,7 +92,7 @@ test('C-2 the band is kept in status.json; an old file without it falls back to 
   assert.equal(e.needs.fun.band, 'ok');
   assert.equal(e.needs.hunger.band, 'ok');
   const n = bodyNote({ needs: { mental: e.needs.mental }, note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC });
-  assert.match(n.text, /Mental: head feels a bit tired, could use a short break \(51\)/, 'still mild at 51 inside the deadband');
+  assert.match(n.text, /Mental: head feels a bit tired, could use a short break/, 'still mild at 51 inside the deadband');
 });
 
 // ------------------------------------------------------------ one turn's events (H-1)
@@ -261,9 +261,9 @@ test('M-1 "Craving warm, genuine company"; the mild Social note is held back mid
   const mild = bodyNote({ needs: { social: needState(40) }, note: null, bladderToldAt: null, engine: chatting('in_person', 'warm'), now, tz: UTC });
   assert.equal(mild, null);
   const alone = bodyNote({ needs: { social: needState(40) }, note: null, bladderToldAt: null, engine: eng(), now, tz: UTC });
-  assert.match(alone.text, /Social: wants company \(40\)/);
+  assert.match(alone.text, /Social: wants company/);
   const moderate = bodyNote({ needs: { social: needState(25) }, note: null, bladderToldAt: null, engine: chatting('in_person', 'warm'), now, tz: UTC });
-  assert.match(moderate.text, /Social: craving warm, genuine company \(25\)/);
+  assert.match(moderate.text, /Social: craving warm, genuine company/);
 });
 
 // ------------------------------------------------------------ Desire

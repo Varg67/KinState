@@ -5,7 +5,7 @@ import { parseJsonObject } from './json.js';
 import { oneLine } from './state.js';
 import { CHAT_DAYS } from './constants.js';
 import { turnHashOf, turnByOf } from './scene.js';
-import { readEvents } from './events.js';
+import { readEvents, MAX_ITEMS } from './events.js';
 
 /** The Kin sees this many hours of chat: an answer past it is read as the edge (a lower bound on the absence). */
 export const CONTACT_MAX_H = CHAT_DAYS * 24;
@@ -62,10 +62,7 @@ const word = (v) => String(v ?? '').trim().toLowerCase().replace(/[.!]+$/, '');
  * fixed words: an answer's own words never go into the error). `contact` is readContact's, apart from the mood.
  * @param {string} text
  */
-export function readMood(text) {
-  const parsed = parseJsonObject(text);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
-  const v = parsed.value;
+function readMoodObj(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return { ok: false, error: 'The answer is not a JSON object.' };
   const said = word(v.mood);
   const nearest = (map, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null);
@@ -81,15 +78,31 @@ export function readMood(text) {
 }
 
 /**
- * Template 2's answer (the scene read): readMood's, plus `turn`, the newest chat message's fingerprint (scene.js:
- * an 8-hex hash, or null when `last_msg` is missing or unusable; the message's words are hashed and dropped here),
- * and Phase 4b's `events` and `sleepState` (events.js: options and short names only, never the chat's words).
+ * The mood in an answer: { ok: true, mood: { mood, intensity, about, cause }, contact } or { ok: false, error } (in
+ * fixed words: an answer's own words never go into the error). `contact` is readContact's, apart from the mood.
+ * @param {string} text
+ */
+export function readMood(text) {
+  const parsed = parseJsonObject(text);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  return readMoodObj(parsed.value);
+}
+
+/**
+ * Template 2's answer (the scene read): single JSON parse returning mood, contact, `turn`, `turnBy`, `events`,
+ * `sleepState`, and `unknownCount`.
  * @param {string} text
  */
 export function readScene(text) {
-  const read = readMood(text);
-  if (!read.ok) return read;
   const parsed = parseJsonObject(text);
-  const { events, sleepState } = readEvents(parsed.ok ? parsed.value : null);
-  return { ...read, turn: parsed.ok ? turnHashOf(parsed.value) : null, lastBy: parsed.ok ? turnByOf(parsed.value) : null, events, sleepState };
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const v = parsed.value;
+  const read = readMoodObj(v);
+  if (!read.ok) return read;
+  const { events, sleepState } = readEvents(v);
+  const rawList = v && typeof v === 'object' && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, 'events') && Array.isArray(v.events) ? v.events : null;
+  const rawCount = rawList ? Math.min(rawList.length, MAX_ITEMS) : 0;
+  const unknownCount = Math.max(0, rawCount - events.length);
+  const by = turnByOf(v);
+  return { ...read, turn: turnHashOf(v), lastBy: by, turnBy: by, events, sleepState, unknownCount };
 }

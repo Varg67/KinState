@@ -41,17 +41,21 @@ test('G1 & Bladder B-1: returning to FINE costs 0 updatesToday and is never bloc
     const up = bodyNote({ needs: { bladder: b }, note: lastNote, bladderToldAt: now.toISOString(), now: new Date(now.getTime() + 60000), tz: TZ });
     assert.ok(up, `trip ${trip} recovery to FINE must never be blocked`);
     assert.deepEqual(up.causes, []);
+    assert.equal(up.revoke, true);
+    assert.equal(up.ttl, 0);
     b = {
       ...b,
       told: { text: up.toldFacts.bladder, at: now.toISOString() },
       updatesToday: b.updatesToday + (up.causes.includes('bladder') ? 1 : 0),
       lastChargedRank: up.nextRanks.bladder,
     };
-    lastNote = { text: up.text, at: now.toISOString() };
+    lastNote = { text: up.text, at: now.toISOString(), revoke: up.revoke, ttl: up.ttl };
   }
   assert.equal(b.updatesToday, 6);
   assert.equal(b.told.text, FINE);
-  assert.match(lastNote.text, /Nothing pressing/);
+  assert.equal(lastNote.text, '');
+  assert.equal(lastNote.revoke, true);
+  assert.equal(lastNote.ttl, 0);
 });
 
 test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRank in notes.js', () => {
@@ -70,8 +74,8 @@ test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRan
   // Bladder is in 30m grace (10m elapsed): frozen at 'Needs to go badly'; Maslow suppresses Fun (mild) because Bladder is strong (12)
   const n1 = bodyNote({ needs, note: null, bladderToldAt: '2026-11-29T17:50:00Z', engine, now, tz: TZ });
   assert.ok(n1);
-  assert.match(n1.text, /Hunger: hungry \(38, last ate 4 h ago\)/);
-  assert.match(n1.text, /Bladder: needs to go badly \(12\)/, 'frozen to previous fact during 30m grace');
+  assert.match(n1.text, /Hunger: hungry \(last ate 4 h ago\)/);
+  assert.match(n1.text, /Bladder: needs to go badly/, 'frozen to previous fact during 30m grace');
   assert.match(n1.text, /Alcohol: tipsy/);
   assert.doesNotMatch(n1.text, /Fun:/, 'mild secondary suppressed by Maslow');
   assert.equal(n1.toldFacts.hunger, 'Hungry', 'G2: canonical key only without timestamp');
@@ -86,7 +90,7 @@ test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRan
   };
   const n2 = bodyNote({ needs: afterBathroom, note: { text: n1.text, at: now.toISOString() }, bladderToldAt: '2026-11-29T17:50:00Z', engine: { ...engine, alcoholTold: 'Tipsy' }, now: new Date('2026-11-29T18:05:00Z'), tz: TZ });
   assert.ok(n2);
-  assert.match(n2.text, /Fun: needs a distraction \(40\)/, 'unhidden even when updatesToday === updatesMax because rank 1 was already charged');
+  assert.match(n2.text, /Fun: needs a distraction/, 'unhidden even when updatesToday === updatesMax because rank 1 was already charged');
   assert.equal(n2.causes.includes('fun'), false, 'unhiding previously charged band costs 0');
 
   // Sleep pause sends short sleep note without touching non-bladder keys, while urgent bladder (< 15) breaks through
@@ -98,7 +102,7 @@ test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRan
     now: new Date('2026-11-29T23:05:00Z'),
     tz: TZ,
   });
-  assert.equal(urgentSleepNote.text, '[body, 11:05 PM] Currently asleep (since 11:00 PM) · Bladder: at the limit (12)');
+  assert.equal(urgentSleepNote.text, '[body, 11:05 PM] Currently asleep (since 11:00 PM) · Bladder: at the limit · You can act on this naturally in the scene or mention it if it fits.');
 
   const calmSleepNote = bodyNote({
     needs: { ...needs, bladder: needState(60) },
@@ -121,7 +125,7 @@ test('G2, Bladder 30m grace, Sleep pause, AlcoholTold, and Maslow lastChargedRan
     now,
     tz: TZ,
   });
-  assert.equal(socNote.text, '[body, 6:00 PM] Social: wants company (38, alone for 6 h)');
+  assert.equal(socNote.text, '[body, 6:00 PM] Social: wants company (alone for 6 h)');
 });
 
 test('G3, G4 & G5: clamp before sleep, uiVal threshold consistency, and post-sleep nextChanges tracking', () => {

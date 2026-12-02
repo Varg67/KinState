@@ -152,11 +152,11 @@ test('hunger bodyNote: words, last meal, stuffed and Maslow', () => {
   const now = D('2026-11-29T15:00:00Z');
   const e = eng({ lastMealAt: '2026-11-29T11:00:00Z' });
   const b = bodyNote({ needs: allNeeds({ hunger: 34 }), note: null, bladderToldAt: null, engine: e, now, tz: UTC });
-  assert.equal(b.text, '[body, 3:00 PM] Hunger: hungry (34, last ate 4 h ago)');
+  assert.equal(b.text, '[body, 3:00 PM] Hunger: hungry (last ate 4 h ago)');
   const full = bodyNote({ needs: allNeeds({ hunger: 95 }), note: null, bladderToldAt: null, engine: eng({ stuffedUntil: '2026-11-29T16:00:00Z' }), now, tz: UTC });
   assert.equal(full.text, '[body, 3:00 PM] Hunger: uncomfortably full (ate a heavy meal recently)');
   const m = bodyNote({ needs: allNeeds({ hunger: 10, social: 40 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC });
-  assert.equal(m.text, '[body, 3:00 PM] Hunger: sick with hunger (10)');
+  assert.equal(m.text, '[body, 3:00 PM] Hunger: sick with hunger · You can act on this naturally in the scene or mention it if it fits.');
 });
 
 test('hunger edge cases: missing, 0, 100, zero-length, time backwards, huge gap', () => {

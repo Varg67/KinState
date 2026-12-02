@@ -34,29 +34,33 @@ const SCENE_EVENT_KEYS = [
   '{"kind":"social","h":<h>,"mode":"text"|"call"|"in_person"|"group","tone":"warm"|"casual"|"tense","duration":"short"|"medium"|"long"} (the person included; 3+ people = "group")',
   '{"kind":"intimacy","h":<h>,"with":"partner"|"solo"}',
   'Definitions: portion: snack = a few bites/fruit, light = small meal, normal = regular meal, heavy = large meal/seconds. profile: sugary = sweets/pastry, balanced = protein/veg/grains/fruit, rich = fried/fatty/creamy/fast food. amount: sip = a few sips, glass = 250ml, bottle = 500ml, large = 1L+. type: regular = water/juice/milk/herbal; caffeinated = coffee/tea/cola/energy drink; alcohol: light = beer/cider, medium = wine, strong = spirits/cocktails ("none" unless alcoholic). duration: short = under 30 min, medium = 30-90 min, long = over 90 min.',
+  'Optional event key "status": "done"|"ongoing"|"going_to"|"started"|"cancelled" (omit or "done" when finished; "ongoing" if still eating/doing it; "going_to" or "started" for an intention or just started; "cancelled" if an earlier plan was dropped).',
   'Already recorded, do not list again unless it happened again (kind name, hours ago): {{recorded}}',
 ];
 
-const SCENE_TAIL = `The example shows the format only; never copy its values.
+const SCENE_TAIL = `Pending from earlier: {{pending}}.
+The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline","events":[]}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.`;
 
-/** Template 2 v2, the scene read. {{name}} is the Kin's name, {{since}} the hours asked about, {{recorded}} the watermark. */
+/** Template 2 v2, the scene read. {{name}} is the Kin's name, {{since}} the hours asked about, {{recorded}} the watermark, {{pending}} pending intents. */
 export const SCENE_QUESTION = [SCENE_HEAD, ...SCENE_KEYS, ...SCENE_EVENT_KEYS, SCENE_TAIL].join('\n');
 
-/** What fills {{recorded}} when nothing is recorded. */
+/** What fills {{recorded}} / {{pending}} when nothing is recorded. */
 export const NOTHING_RECORDED = 'none';
 
 /**
  * Template 2 for a Kin: its name on one line, at most 60 characters ("$&" in a name is not a replacement pattern),
- * the hours asked about (`since`, events.js) and what is already recorded (`recorded`, events.js watermark).
- * @param {string} name @param {{ since?: number, recorded?: string }} [context]
+ * the hours asked about (`since`, events.js), what is already recorded (`recorded`, events.js watermark), and
+ * `pending` intents from earlier reads.
+ * @param {string} name @param {{ since?: number, recorded?: string, pending?: string }} [context]
  */
-export function buildSceneQuestion(name, { since = 2, recorded = NOTHING_RECORDED } = {}) {
+export function buildSceneQuestion(name, { since = 2, recorded = NOTHING_RECORDED, pending = NOTHING_RECORDED } = {}) {
   const who = cleanWho(name);
   const hours = String(Math.round(Math.max(0.25, Number(since) || 2) * 4) / 4);
   return SCENE_QUESTION
     .replace(/\{\{name\}\}/g, () => who)
     .replace(/\{\{since\}\}/g, () => hours)
-    .replace(/\{\{recorded\}\}/g, () => recorded || NOTHING_RECORDED);
+    .replace(/\{\{recorded\}\}/g, () => recorded || NOTHING_RECORDED)
+    .replace(/\{\{pending\}\}/g, () => pending || NOTHING_RECORDED);
 }

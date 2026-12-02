@@ -7,12 +7,13 @@ import { normalizeSettings, normalizeStatus, normalizeEntry, profileOf, oneLine 
 import { ERROR, errorKind, serviceProblem } from '../src/core/errors.js';
 import { KIN_ASK_LIMIT, buildBootstrapQuestion, buildCorrection } from '../src/core/prompts.js';
 import { buildSceneQuestion } from '../src/core/sceneQuestion.js';
-import { applySceneRead, watermark, sinceHours, checkpointOf, stampsFromBootstrap, QUIET_H } from '../src/core/events.js';
+import { applySceneRead, watermark, sinceHours, checkpointOf, stampsFromBootstrap, pendingSummary, flushPendingIntents, QUIET_H } from '../src/core/events.js';
 import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readScene, contactAt } from '../src/core/mood.js';
 import { saneScene, planRead, afterRead, CORRECTIONS_UNTIL, RECENT_H } from '../src/core/scene.js';
-import { bodyNote, renewalDue, cycleNote, cycleText, healthNote, physicalNote, physicalText, relationshipsNote, relationshipsText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS } from '../src/core/notes.js';
+import { bodyNote, awayNote, renewalDue, cycleNote, cycleText, healthNote, physicalNote, physicalText, relationshipsNote, relationshipsText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, AWAY_KEY, AWAY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS } from '../src/core/notes.js';
 import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking, withContact } from '../src/core/tracker.js';
+import { runAwayAutonomy } from '../src/core/away.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
 const RETRY_AFTER_MS = 3000;
@@ -168,17 +169,45 @@ async function track(ctx, who, entry) {
  * move with time and are saved.
  * @param {Ctx} ctx @param {Who} who @param {Entry} moved @param {Entry} base the entry as it was read @param {Date} now
  */
+const maxIso = (a, b) => (!a ? b : !b ? a : Date.parse(b) > Date.parse(a) ? b : a);
+
 async function readAndTell(ctx, who, moved, base, now) {
+  const profile = profileOf(ctx.settings, who.id);
   const engine = /** @type {import('../src/core/state.js').Engine} */ (moved.engine);
   const plan = planRead(saneScene(engine.scene, now, ctx.tz), { now, tz: ctx.tz, asleep: engine.asleep, paused: ctx.settings.scenePaused, manual: ctx.manual });
   let e = { ...moved, engine: { ...engine, scene: plan.scene } };
+  const flushed = flushPendingIntents(e, { profile, tz: ctx.tz, now, kinId: who.id });
+  e = flushed.entry;
+  if (flushed.confirmed > 0) ctx.log(`pending intents: ${flushed.confirmed} confirmed`);
+  const hadUnsentAway = Boolean(e.away && !e.away.toldAt && e.away.items.length > 0);
+  let returnedFromAway = false;
   let result = ok(plan.scene.mode === 'paused' ? 'Needs updated; reading the chat is paused.' : 'Needs updated; no read was due.');
   if (plan.read) {
     const read = await readSceneOf(ctx, who, e, now, postAskReserve(ctx, e, now));
     result = read.result;
     // The contact reading taken into the bond now, before the notes: the [relationships] note is never told in the
     // run where the person came back.
-    e = read.entry.contact === e.contact ? read.entry : withContact(read.entry, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now: ctx.clock() });
+    e = read.entry.contact === e.contact ? read.entry : withContact(read.entry, { profile, tz: ctx.tz, now: ctx.clock() });
+    const re = /** @type {any} */ (e.engine);
+    if (read.turnChanged && re.scene && re.scene.mode === 'active') {
+      e = { ...e, engine: { ...re, lastUserActivityAt: maxIso(re.lastUserActivityAt, now.toISOString()), awaySince: null } };
+      if (hadUnsentAway) returnedFromAway = true;
+    } else if (read.readContact && !read.readContact.none) {
+      e = { ...e, engine: { ...re, lastUserActivityAt: maxIso(re.lastUserActivityAt, read.readContact.lastAt) } };
+    }
+  }
+  const curEng = /** @type {any} */ (e.engine);
+  if (curEng.scene && curEng.scene.mode === 'active' && curEng.awaySince) {
+    e = { ...e, engine: { ...curEng, awaySince: null } };
+  } else if (curEng.scene && curEng.scene.mode === 'idle' && curEng.scene.idleSteps >= 2 && !curEng.awaySince) {
+    e = { ...e, engine: { ...curEng, awaySince: now.toISOString() } };
+  }
+  if (!ctx.settings.scenePaused) {
+    const awayRes = runAwayAutonomy(e, { profile, tz: ctx.tz, now, kinId: who.id });
+    if (awayRes.acted) {
+      e = awayRes.entry;
+      ctx.log('away autonomy: acted');
+    }
   }
   // Before any note: a run that will give way at the save tells nothing (a scheduled start, or a manual read after
   // another run moved the body on). A manual read merging at the same cursor tells only the relationships note (the
@@ -194,7 +223,10 @@ async function readAndTell(ctx, who, moved, base, now) {
   // after this test, a race of a few seconds, can still tell from the fed body once; the next start corrects it.)
   const holdBody = state === 'merges' && Boolean(ctx.bodyRead);
   if (holdBody && telling && ctx.owed.indexOf(BODY_KEY) < 0) ctx.owed.push(BODY_KEY);
-  const notes = await tellNotes(ctx, who, e, after, { telling, read: plan.read, idle: e.engine.scene.mode === 'idle', only: state === 'merges' ? RELATIONSHIPS_KEY : null, skip: holdBody ? BODY_KEY : null });
+  const notes = await tellNotes(ctx, who, e, after, {
+    telling, read: plan.read, idle: e.engine.scene.mode === 'idle',
+    only: state === 'merges' ? RELATIONSHIPS_KEY : null, skip: holdBody ? BODY_KEY : null, returnedFromAway,
+  });
   // A body or relationships note that found no time goes at the next start, read or not (MEDIUM-5).
   const owed = ['body', 'relationships'].filter((k) => ctx.owed.indexOf(k) >= 0);
   const told = { ...notes, engine: { .../** @type {any} */ (notes.engine), scene: { .../** @type {any} */ (notes.engine).scene, owed } } };
@@ -248,7 +280,7 @@ function postAskReserve(ctx, entry, now) {
  * @param {{ telling: boolean, read: boolean, idle: boolean, only: string|null, skip?: string|null }} how
  * @returns {Promise<Entry>}
  */
-async function tellNotes(ctx, who, entry, now, { telling, read, idle, only, skip = null }) {
+async function tellNotes(ctx, who, entry, now, { telling, read, idle, only, skip = null, returnedFromAway = false }) {
   const engine = /** @type {import('../src/core/state.js').Engine} */ (entry.engine);
   const wants = (key) => telling && (!only || only === key) && key !== skip;
   const owed = (engine.scene && engine.scene.owed) || [];
@@ -265,7 +297,7 @@ async function tellNotes(ctx, who, entry, now, { telling, read, idle, only, skip
   let e = !entry.health && engine.healthNote ? { ...entry, engine: { ...engine, healthNote: null } } : entry;
   if (!cycle && engine.cycleNote && !cycleText(entry.cycle)) e = { ...e, engine: { .../** @type {any} */ (e.engine), cycleNote: null } };
   if (!physical && engine.physicalNote && !physicalText(entry.physical)) e = { ...e, engine: { .../** @type {any} */ (e.engine), physicalNote: null } };
-  if (body && await tell(ctx, who, body.text, BODY_KEY, BODY_TTL_HOURS)) {
+  if (body && await tell(ctx, who, body.text, BODY_KEY, body.revoke ? 0 : BODY_TTL_HOURS)) {
     const needs = { ...e.needs };
     for (const id of body.changed) {
       const fact = body.toldFacts && body.toldFacts[id] ? body.toldFacts[id] : toldFact(id, needs[id].value, engine, now);
@@ -285,11 +317,17 @@ async function tellNotes(ctx, who, entry, now, { telling, read, idle, only, skip
       tellsToday: e.tellsToday + 1,
       engine: {
         .../** @type {any} */ (e.engine),
-        bodyNote: { text: body.text, at: now.toISOString() },
+        bodyNote: body.revoke ? null : { text: body.text, at: now.toISOString() },
         bladderToldAt: bladderTold ? now.toISOString() : engine.bladderToldAt,
         alcoholTold: body.alcoholTold || engine.alcoholTold,
       },
     };
+  }
+  if (telling && !only && returnedFromAway && e.away && !e.away.toldAt && e.away.items.length > 0) {
+    const aNote = awayNote({ away: e.away, now, tz: ctx.tz });
+    if (aNote && await tell(ctx, who, aNote.text, AWAY_KEY, AWAY_TTL_HOURS)) {
+      e = { ...e, tellsToday: e.tellsToday + 1, away: { ...e.away, toldAt: now.toISOString() } };
+    }
   }
   if (health && await tell(ctx, who, health.text, HEALTH_KEY, HEALTH_TTL_HOURS)) {
     // A renewal of the same note keeps it alive: it is not a new note, so it does not count in tellsToday.
@@ -362,7 +400,7 @@ async function readSceneOf(ctx, who, entry, runNow, reserveMs) {
   const asked = ctx.asks;
   const scene = /** @type {import('../src/core/scene.js').Scene} */ (/** @type {any} */ (engine.scene));
   // A Kin that gave no usable answer at the last reads is not sent the correction too (one more ask each time).
-  const question = buildSceneQuestion(who.name, { since: sinceHours(engine, runNow), recorded: watermark(engine.sceneLog, runNow) });
+  const question = buildSceneQuestion(who.name, { since: sinceHours(engine, runNow), recorded: watermark(engine.sceneLog, runNow), pending: pendingSummary(engine.sceneLog, runNow) });
   const reply = await askAndRead(ctx, who, question, readScene, reserveMs, scene.badRun < CORRECTIONS_UNTIL);
   const c = reply.ok ? reply.value.contact : null;
   const cadence = afterRead(scene, {
@@ -394,11 +432,11 @@ async function readSceneOf(ctx, who, entry, runNow, reserveMs) {
     // When the person last wrote (kept apart from the mood: never shown as it, never told); unknown keeps the last one.
     const read = contactAt(reply.value.contact, now);
     const contact = read ? { ...read, same: cadence.same } : entry.contact;
-    return { entry: { ...e, mood: { ...reply.value.mood, at }, contact, lastReadAt: at, error: null }, result: ok('Status updated.') };
+    return { entry: { ...e, mood: { ...reply.value.mood, at }, contact, lastReadAt: at, error: null }, result: ok('Status updated.'), turnChanged: !cadence.same, readContact: read };
   }
-  if (reply.kind === ERROR.TIME) return { entry: e, result: ok('Needs updated; the mood waits for the next check.') };
+  if (reply.kind === ERROR.TIME) return { entry: e, result: ok('Needs updated; the mood waits for the next check.'), turnChanged: false, readContact: null };
   const problem = reply.kind === ERROR.ANSWER ? `${who.name}’s mood couldn’t be read this time. KinState asks again at the next check.` : kindroidProblem(reply);
-  return { entry: { ...e, error: problem }, result: failed(reply.kind === ERROR.ANSWER ? 'The needs were updated, but the mood could not be read.' : problem) };
+  return { entry: { ...e, error: problem }, result: failed(reply.kind === ERROR.ANSWER ? 'The needs were updated, but the mood could not be read.' : problem), turnChanged: false, readContact: null };
 }
 
 /** First activation (Template 1 JSON v2). Any missing/invalid keys are asked again once right away. */

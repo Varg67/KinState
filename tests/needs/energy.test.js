@@ -110,9 +110,9 @@ test('energy bands, nextChanges (awake, and after a night) and bodyNote', () => 
   assert.deepEqual(n2.energy, { text: 'Tired', at: '2026-11-30T17:10:00.000Z' });
   const now = D(AT);
   const b = bodyNote({ needs: allNeeds({ energy: 40 }), note: null, bladderToldAt: null, engine: eng({ awakeSince: '2026-11-29T05:00:00Z' }), now, tz: UTC });
-  assert.equal(b.text, '[body, 3:00 PM] Energy: tired (40, awake 10 h)');
+  assert.equal(b.text, '[body, 3:00 PM] Energy: tired (awake 10 h)');
   const b2 = bodyNote({ needs: allNeeds({ energy: 20 }), note: null, bladderToldAt: null, engine: eng({ awakeSince: '2026-11-29T05:00:00Z', lastSleepHours: 5 }), now, tz: UTC });
-  assert.equal(b2.text, '[body, 3:00 PM] Energy: exhausted (20, awake 10 h, slept 5 h last night)');
+  assert.equal(b2.text, '[body, 3:00 PM] Energy: exhausted (awake 10 h, slept 5 h last night) · You can act on this naturally in the scene or mention it if it fits.');
   const asleep = bodyNote({ needs: allNeeds({ energy: 20 }), note: null, bladderToldAt: null, engine: eng({ asleep: true, sleepSince: '2026-11-29T13:00:00Z' }), now, tz: UTC });
   assert.equal(asleep.text, '[body, 3:00 PM] Currently asleep (since 1:00 PM).');
 });

@@ -606,6 +606,34 @@ export function applyMeal({ values, state, portion, mealProfile = 'balanced', fo
   return round(gain, 2);
 }
 
+/** Applies only the incremental hunger & intake delta when an active/ongoing meal steps up in portion. */
+export function applyMealUpgrade({ values, state, fromPortion, toPortion, fromPts, toPts, mealProfile = 'balanced', food = '', health = null, at }) {
+  const baseDelta = Math.max(0, (MEAL_REFILL[toPortion] || 0) - (MEAL_REFILL[fromPortion] || 0));
+  const ptsDelta = Math.max(0, round((toPts ?? MEAL_INTAKE_PTS[toPortion] ?? 0) - (fromPts ?? MEAL_INTAKE_PTS[fromPortion] ?? 0), 2));
+  const absorb = health && health.condition === 'stomach' ? strength(0.5, health.stage) : 1.0;
+  const gain = baseDelta * absorb;
+  const current = values.hunger ?? 70;
+  const overflow = Math.max(0, current + gain - 100);
+  if (gain > 0) {
+    values.hunger = round(clamp(current + gain, 0, 100), 6);
+    if (uiVal(values.hunger) >= 30) state.starvingSince = null;
+  }
+  if (overflow >= 30 && (toPortion === 'heavy' || (toPortion === 'normal' && uiVal(current) >= 80))) {
+    state.stuffedUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
+  }
+  state.lastMealAt = at.toISOString();
+  if (food) state.lastFood = oneLine(food, 40);
+  if (mealProfile === 'sugary') {
+    state.mealProfile = 'sugary';
+    state.mealProfileUntil = new Date(at.getTime() + 2 * 3600e3).toISOString();
+  } else if (mealProfile === 'rich') {
+    state.mealProfile = 'rich';
+    state.mealProfileUntil = new Date(at.getTime() + 3 * 3600e3).toISOString();
+  }
+  if (ptsDelta > 0) state.dailyIntake = round((state.dailyIntake || 0) + ptsDelta, 2);
+  return round(gain, 2);
+}
+
 function validDrink(amount, type = 'regular') {
   return Object.prototype.hasOwnProperty.call(DRINK_VOLUMES, amount)
     && (type === 'regular' || type === 'caffeinated' || type === 'alcoholic');

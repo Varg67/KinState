@@ -505,7 +505,7 @@ function normalizeAway(raw) {
   const items = list(raw.items).filter(isObj).map((x) => ({
     at: isoOrNull(x.at), until: isoOrNull(x.until), kind: oneLine(x.kind, 20) || 'other',
     what: oneLine(x.what, 80), note: oneLine(x.note, 100), event: x.event === true,
-  })).filter((x) => x.what).slice(0, 24);
+  })).filter((x) => x.what).slice(-24);
   if (!items.length) return null;
   return { from: isoOrNull(raw.from), to: isoOrNull(raw.to), toldAt: isoOrNull(raw.toldAt), items, alsoSent: list(raw.alsoSent).map((x) => oneLine(x, 60)).filter(Boolean).slice(0, 6) };
 }
@@ -897,10 +897,44 @@ function normalizeSceneLog(raw) {
   const stamps = list(raw.stamps).filter((x) => isObj(x) && EVENT_KINDS.indexOf(x.k) >= 0 && isoOrNull(x.t))
     .map((x) => ({
       k: x.k, l: String(typeof x.l === 'string' ? x.l : '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40), t: x.t,
-      ...(isoOrNull(x.s) ? { s: x.s } : {}), ...(x.n > 1 ? { n: int(x.n, 1, 999, 1) } : {}),
+      ...(isoOrNull(x.s) ? { s: x.s } : {}), ...(x.n > 1 ? { n: int(x.n, 1, 999, 1) } : {}), ...(x.p ? { p: oneLine(x.p, 16) } : {}),
     }))
     .slice(-STAMPS_MAX);
-  return { checkpoint, stamps, marks };
+  const pending = list(raw.pending).filter((x) => isObj(x) && EVENT_KINDS.indexOf(x.kind) >= 0 && isoOrNull(x.confirmAt))
+    .map((x) => ({
+      id: oneLine(x.id, 60) || `${x.kind}:${oneLine(x.label, 40).toLowerCase()}`,
+      kind: x.kind,
+      label: oneLine(x.label, 40).toLowerCase(),
+      event: isObj(x.event) ? { ...x.event } : { kind: x.kind },
+      firstSeenAt: isoOrNull(x.firstSeenAt) || x.confirmAt,
+      lastSeenAt: isoOrNull(x.lastSeenAt) || x.confirmAt,
+      confirmAt: x.confirmAt,
+    }))
+    .slice(-8);
+  const am = raw.activeMeal;
+  const activeMeal = isObj(am) && isoOrNull(am.lastAt) && ['snack', 'light', 'normal', 'heavy'].indexOf(am.appliedPortion) >= 0
+    ? {
+      startedAt: isoOrNull(am.startedAt) || am.lastAt,
+      lastAt: am.lastAt,
+      label: oneLine(am.label, 40).toLowerCase(),
+      appliedPortion: am.appliedPortion,
+      appliedPts: nonNeg(am.appliedPts, 10, 2),
+      food: oneLine(am.food, 40),
+    }
+    : null;
+  const d = raw.lastReadDiag;
+  const lastReadDiag = isObj(d) && isoOrNull(d.at)
+    ? {
+      at: d.at,
+      turnChanged: d.turnChanged === true,
+      rawCount: int(d.rawCount, 0, 99, 0),
+      appliedCount: int(d.appliedCount, 0, 99, 0),
+      droppedCount: int(d.droppedCount, 0, 99, 0),
+      pendingCount: int(d.pendingCount, 0, 99, 0),
+      reason: oneLine(d.reason, 32) || 'ok',
+    }
+    : null;
+  return { checkpoint, stamps, marks, pending, activeMeal, lastReadDiag };
 }
 
 function normalizeEngine(raw) {
@@ -934,6 +968,8 @@ function normalizeEngine(raw) {
     painkillerUntil: isoOrNull(raw.painkillerUntil),
     scene: normalizeScene(raw.scene),
     lastTurnHash: typeof raw.lastTurnHash === 'string' && /^[0-9a-f]{8}$/.test(raw.lastTurnHash) ? raw.lastTurnHash : null,
+    lastUserActivityAt: isoOrNull(raw.lastUserActivityAt),
+    awaySince: isoOrNull(raw.awaySince),
     sceneLog: normalizeSceneLog(raw.sceneLog),
   };
 }

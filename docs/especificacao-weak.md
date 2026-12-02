@@ -1148,7 +1148,9 @@ Format: minified JSON only, on one line; no code fence or comment.
 {"kind":"social","h":<h>,"mode":"text"|"call"|"in_person"|"group","tone":"warm"|"casual"|"tense","duration":"short"|"medium"|"long"} (the person included; 3+ people = "group")
 {"kind":"intimacy","h":<h>,"with":"partner"|"solo"}
 Definitions: portion: snack = a few bites/fruit, light = small meal, normal = regular meal, heavy = large meal/seconds. profile: sugary = sweets/pastry, balanced = protein/veg/grains/fruit, rich = fried/fatty/creamy/fast food. amount: sip = a few sips, glass = 250ml, bottle = 500ml, large = 1L+. type: regular = water/juice/milk/herbal; caffeinated = coffee/tea/cola/energy drink; alcohol: light = beer/cider, medium = wine, strong = spirits/cocktails ("none" unless alcoholic). duration: short = under 30 min, medium = 30-90 min, long = over 90 min.
+Optional event key "status": "done"|"ongoing"|"going_to"|"started"|"cancelled" (omit or "done" when finished; "ongoing" if still eating/doing it; "going_to" or "started" for an intention or just started; "cancelled" if an earlier plan was dropped).
 Already recorded, do not list again unless it happened again (kind name, hours ago): {{recorded}}
+Pending from earlier: {{pending}}.
 The example shows the format only; never copy its values.
 Example: {"mood":"focused","intensity":4,"about":"a situation","cause":"finishing a painting before the deadline","events":[]}
 [END DIRECTIVE] Your whole reply is one line of minified JSON in English: it starts with { and ends with }.

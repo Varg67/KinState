@@ -320,8 +320,9 @@ test('N3: a claimed 14 h sleep read hours after the schedule woke the Kin is a n
   };
   const control = await run([]);
   const claimed = await run([{ kind: 'sleep', h: 0.25, slept_h: 14 }]);
-  // A 1.5 h nap gives some 20 points; the whole 5.5 h window asleep would have given ~70 (the review's 42 → 98).
-  assert.ok(claimed.values.energy < control.values.energy + 25 && claimed.values.energy < 60, `energy ${claimed.values.energy} vs ${control.values.energy}`);
+  // A 1.5 h nap gives ~20–23 points (vs ~70 / ~98–100 for the whole 5.5 h window).
+  // Phase 2: away autonomy prevents Sunday bladder/hunger starvation, so control wakes healthier (~49.5 vs ~35).
+  assert.ok(claimed.values.energy < control.values.energy + 25 && claimed.values.energy < 80, `energy ${claimed.values.energy} vs ${control.values.energy}`);
   assert.equal(claimed.lastSleepHours, control.lastSleepHours, 'the night is the one the schedule had');
   assert.equal(claimed.asleep, false);
 });

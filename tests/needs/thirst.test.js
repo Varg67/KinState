@@ -101,7 +101,7 @@ test('thirst bands, nextChanges and bodyNote', () => {
   assert.deepEqual(n.thirst, { text: 'Thirsty', at: '2026-11-29T16:15:00.000Z' }); // 8.5/7 h = 72.9 min → step 75
   const now = D('2026-11-29T15:00:00Z');
   const b = bodyNote({ needs: allNeeds({ thirst: 38 }), note: null, bladderToldAt: null, engine: eng({ lastDrinkAt: '2026-11-29T12:00:00Z' }), now, tz: UTC });
-  assert.equal(b.text, '[body, 3:00 PM] Thirst: thirsty (38, last drank 3 h ago)');
+  assert.equal(b.text, '[body, 3:00 PM] Thirst: thirsty (last drank 3 h ago)');
 });
 
 test('thirst edge cases: absent thirst with a drink, 0, zero-length, backwards', () => {

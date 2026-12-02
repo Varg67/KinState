@@ -79,9 +79,9 @@ test('hygiene bands, hygieneFact, nextChanges and bodyNote', () => {
   assert.deepEqual(n.hygiene, { text: 'Needs a shower', at: '2026-11-29T18:30:00.000Z' }); // 10.4 / 3 = 208 min → step 210
   const now = D(AT);
   assert.equal(bodyNote({ needs: allNeeds({ hygiene: 40 }), note: null, bladderToldAt: null, engine: eng({ lastShowerAt: '2026-11-28T13:00:00Z' }), now, tz: UTC }).text,
-    '[body, 3:00 PM] Hygiene: needs a shower (40, last showered 26 h ago)');
+    '[body, 3:00 PM] Hygiene: needs a shower (last showered 26 h ago)');
   assert.equal(bodyNote({ needs: allNeeds({ hygiene: 74 }), note: null, bladderToldAt: null, engine: eng({ soilState: 'sweaty' }), now, tz: UTC }).text,
-    '[body, 3:00 PM] Hygiene: sweaty from exertion (74)');
+    '[body, 3:00 PM] Hygiene: sweaty from exertion');
 });
 
 test('a "got sweaty" first activation should not leave the Kin sweaty (and Desire braked) for days with nothing to clear it', () => {

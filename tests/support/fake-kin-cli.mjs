@@ -17,6 +17,12 @@ if (cmd === 'files' && args[0] === 'get') {
   process.stdout.write(readFileSync(f));
 } else if (cmd === 'files' && args[0] === 'put') {
   if (args.length !== 2) { process.stderr.write('usage: kin files put <path> (body on stdin)\n'); process.exit(8); }
+  const marker = join(dir, 'put-rate-limited');
+  if (opt.putRateLimitOnce && !existsSync(marker)) {
+    writeFileSync(marker, '1');
+    process.stderr.write('kin: 429 rate limited\n');
+    process.exit(75);
+  }
   writeFileSync(join(files, args[1]), readFileSync(0));
 } else if (cmd === 'kins') {
   process.stdout.write('k1\tBianca\nk2\tBea Maria\n');

@@ -467,14 +467,16 @@ test('the notes after the read use the new values: a Kin who just ate is not tol
     await k.run(TICK);
     assert.ok(k.fake.asks().length >= 1, 'the scheduled start read');
     const n = k.fake.entry().needs.hunger;
-    return { told: k.fake.tells().map((t) => t[1]).join('\n'), hunger: k.values().hunger, fact: n.told ? n.told.text : '' };
+    return { tells: k.fake.tells(), told: k.fake.tells().map((t) => t[1]).join('\n'), hunger: k.values().hunger, fact: n.told ? n.told.text : '' };
   };
   const control = await hungry([]);
   assert.ok(control.hunger < 50, `hunger ${control.hunger}`);
   assert.match(control.fact, /hung|starv|eat/i, 'the Kin was told it is hungry at the start');
   const fed = await hungry([{ kind: 'meal', name: 'burger', portion: 'heavy', h: 0 }]);
   assert.ok(fed.hunger > 80);
-  assert.ok(fed.told.length > 0, 'a new body note in the same run');
+  // Phase 2: return to Fine revokes [body] via --ttl 0 rather than sending a non-empty string.
+  const revoked = fed.tells.find((t) => t[2].key === 'body' && t[2].ttl === 0);
+  assert.ok(revoked, 'body note revoked on return to Fine');
   assert.doesNotMatch(fed.told, /hung|starv/i, fed.told);
   assert.doesNotMatch(fed.fact, /hung|starv/i);
 });

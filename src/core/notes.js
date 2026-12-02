@@ -12,6 +12,10 @@ import { clockText } from './time.js';
 
 export const BODY_KEY = 'body';
 export const BODY_TTL_HOURS = 3;
+export const AWAY_KEY = 'away';
+export const AWAY_TTL_HOURS = 4;
+export const NOTE_MAX_CHARS = 1000;
+export const INITIATIVE_CUE = 'You can act on this naturally in the scene or mention it if it fits.';
 /** Plan B (no tombstones): short, and sent again while it still holds, so a phase that ended lapses within 6 h. */
 export const CYCLE_KEY = 'cycle';
 export const CYCLE_TTL_HOURS = 6;
@@ -83,7 +87,7 @@ function hoursAgoWhole(iso, now) {
   return Number.isFinite(h) && h >= 1 ? h : null;
 }
 
-/** Formats one pressing need for the outgoing [body] string (dynamic time suffixes live only here, never in told.text). */
+/** Formats one pressing need for the outgoing [body] string (Perceived State Only: no raw internal numbers). */
 function formatPressingItem(f, engine, now) {
   const label = needOf(f.id).label;
   const words = inNote(f.id, f.fact);
@@ -91,30 +95,30 @@ function formatPressingItem(f, engine, now) {
   if (f.id === 'hunger') {
     if (f.fact === 'Uncomfortably full') return `${label}: ${words} (ate a heavy meal recently)`;
     const h = hoursAgoWhole(engine && engine.lastMealAt, now);
-    return h ? `${label}: ${words} (${v}, last ate ${h} h ago)` : `${label}: ${words} (${v})`;
+    return h ? `${label}: ${words} (last ate ${h} h ago)` : `${label}: ${words}`;
   }
   if (f.id === 'thirst') {
     const h = hoursAgoWhole(engine && engine.lastDrinkAt, now);
-    return h ? `${label}: ${words} (${v}, last drank ${h} h ago)` : `${label}: ${words} (${v})`;
+    return h ? `${label}: ${words} (last drank ${h} h ago)` : `${label}: ${words}`;
   }
   if (f.id === 'energy') {
     const h = hoursAgoWhole(engine && engine.awakeSince, now);
     if (h && f.rank === 2 && engine && engine.lastSleepHours != null && engine.lastSleepHours < 7) {
       const slept = Math.round(engine.lastSleepHours * 10) / 10;
-      return `${label}: ${words} (${v}, awake ${h} h, slept ${slept} h last night)`;
+      return `${label}: ${words} (awake ${h} h, slept ${slept} h last night)`;
     }
-    return h ? `${label}: ${words} (${v}, awake ${h} h)` : `${label}: ${words} (${v})`;
+    return h ? `${label}: ${words} (awake ${h} h)` : `${label}: ${words}`;
   }
   if (f.id === 'hygiene') {
-    if (v >= 50) return `${label}: ${words} (${v})`;
+    if (v >= 50) return `${label}: ${words}`;
     const h = hoursAgoWhole(engine && engine.lastShowerAt, now);
-    return h ? `${label}: ${words} (${v}, last showered ${h} h ago)` : `${label}: ${words} (${v})`;
+    return h ? `${label}: ${words} (last showered ${h} h ago)` : `${label}: ${words}`;
   }
   if (f.id === 'social') {
     const h = hoursAgoWhole(engine && engine.lastSocialAt, now);
-    return h ? `${label}: ${words} (${v}, alone for ${h} h)` : `${label}: ${words} (${v})`;
+    return h ? `${label}: ${words} (alone for ${h} h)` : `${label}: ${words}`;
   }
-  return `${label}: ${words} (${v})`;
+  return `${label}: ${words}`;
 }
 
 const older = (at, now, hours) => !at || now.getTime() - Date.parse(at) >= (hours * 60 - RENEW_BEFORE_MIN) * 60000;
@@ -157,9 +161,10 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz, h
     const bladderChanged = Boolean(bSt && nextB !== prevB);
     if (wasAsleepNote && !bladderChanged && !older(note.at, now, BODY_TTL_HOURS)) return null;
 
-    const text = urgentBladder
-      ? `[body, ${when}] Currently asleep (since ${since}) · ${formatPressingItem({ id: 'bladder', value: bSt.value, fact: 'At the limit', rank: 3 }, engine, now)}`
+    const rawText = urgentBladder
+      ? `[body, ${when}] Currently asleep (since ${since}) · ${formatPressingItem({ id: 'bladder', value: bSt.value, fact: 'At the limit', rank: 3 }, engine, now)} · ${INITIATIVE_CUE}`
       : `[body, ${when}] Currently asleep (since ${since}).`;
+    const text = rawText.length > NOTE_MAX_CHARS ? rawText.slice(0, NOTE_MAX_CHARS) : rawText;
     const chargesBladder = bladderChanged && nextB === 'At the limit' && 3 > prevRank;
     return {
       text,
@@ -244,16 +249,29 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz, h
   const renew = Boolean(note) && pressingEntries.length > 0 && older(note.at, now, BODY_TTL_HOURS);
   if (!anyTrigger && !renew) return null;
 
-  const text = pressingEntries.length
-    ? `[body, ${when}] ${pressingEntries.map((p) => p.str).join(' · ')}`
-    : `[body, ${when}] Nothing pressing: every need is fine.`;
-
   const toldFacts = {};
   const nextRanks = {};
   for (const f of changed) {
     toldFacts[f.id] = f.fact;
     nextRanks[f.id] = f.nextRank;
   }
+
+  if (!pressingEntries.length) {
+    return {
+      text: '',
+      revoke: true,
+      ttl: 0,
+      causes: [],
+      changed: changed.map((f) => f.id),
+      toldFacts,
+      nextRanks,
+      alcoholTold: alcoholNow,
+    };
+  }
+
+  let text = `[body, ${when}] ${pressingEntries.map((p) => p.str).join(' · ')}`;
+  if (pressingEntries.some((p) => p.rank >= 2)) text = `${text} · ${INITIATIVE_CUE}`;
+  if (text.length > NOTE_MAX_CHARS) text = text.slice(0, NOTE_MAX_CHARS);
 
   return {
     text,
@@ -263,6 +281,38 @@ export function bodyNote({ needs, note, bladderToldAt, engine = null, now, tz, h
     nextRanks,
     alcoholTold: alcoholNow,
   };
+}
+
+function awayClause(item) {
+  const w = String((item && item.what) || '').replace(/\s+/g, ' ').trim();
+  if (!w) return '';
+  return w.charAt(0).toLowerCase() + w.slice(1).replace(/[.]+$/, '');
+}
+
+/**
+ * Concise [away, <time>] note sent on first return to active chat after autonomous offscreen activity.
+ * @param {{ away: import('./state.js').Away|null, now: Date, tz: string }} input
+ * @returns {{ text: string }|null}
+ */
+export function awayNote({ away, now, tz }) {
+  if (!away || away.toldAt || !Array.isArray(away.items) || !away.items.length) return null;
+  const nonBathroom = away.items.filter((x) => x && x.kind !== 'bathroom' && x.what);
+  const source = nonBathroom.length ? nonBathroom : away.items;
+  const picked = [];
+  const seen = new Set();
+  for (let i = source.length - 1; i >= 0 && picked.length < 5; i -= 1) {
+    const item = source[i];
+    const clause = awayClause(item);
+    const key = `${item.kind || 'other'}:${clause}`;
+    if (!clause || seen.has(key)) continue;
+    seen.add(key);
+    picked.unshift(clause);
+  }
+  if (!picked.length) return null;
+  const when = clockText(now, tz);
+  let text = `[away, ${when}] While away: ${picked.join(', ')}.`;
+  if (text.length > NOTE_MAX_CHARS) text = `${text.slice(0, NOTE_MAX_CHARS - 1).trimEnd()}.`;
+  return { text };
 }
 
 const TRIMESTER_WORDS = ['', 'first', 'second', 'third'];

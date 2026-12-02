@@ -71,8 +71,8 @@ test('fun bands, nextChanges, bodyNote and Maslow', () => {
   const n = nextChanges({ values: { fun: 59.9 }, state: eng(), now: D(AT), profile: prof(), tz: UTC, health: null });
   assert.deepEqual(n.fun, { text: 'Needs a distraction', at: '2026-11-29T17:40:00.000Z' }); // 10.4/4 = 156 min → 160
   const now = D(AT);
-  assert.equal(bodyNote({ needs: allNeeds({ fun: 40 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Fun: needs a distraction (40)');
-  assert.equal(bodyNote({ needs: allNeeds({ fun: 40, thirst: 10 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Thirst: dizzy with thirst (10)');
+  assert.equal(bodyNote({ needs: allNeeds({ fun: 40 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Fun: needs a distraction');
+  assert.equal(bodyNote({ needs: allNeeds({ fun: 40, thirst: 10 }), note: null, bladderToldAt: null, engine: eng(), now, tz: UTC }).text, '[body, 3:00 PM] Thirst: dizzy with thirst · You can act on this naturally in the scene or mention it if it fits.');
 });
 
 test('fun edge cases: 0, zero-length, backwards, state lowFunSince', () => {

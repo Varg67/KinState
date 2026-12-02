@@ -11,7 +11,7 @@
 //     The replay never runs a day's rollover again (health, cycle, physical and relationships keep what the live runs
 //     decided), never tells anything and never touches the notes' records.
 //   - Sleep: the scene wins over the engine's own sleep (decision of Calidus, spec section 4.3).
-import { simulate, applySceneEvents, beginSleep, endSleep, isAsleep, cycleOn } from './engine.js';
+import { simulate, applySceneEvents, applyMealUpgrade, beginSleep, endSleep, isAsleep, cycleOn, MEAL_REFILL, MEAL_INTAKE_PTS } from './engine.js';
 import { advance } from './tracker.js';
 import { normalizeEngineBody, EVENT_KINDS, STAMPS_MAX } from './state.js';
 import { dayKey } from './time.js';
@@ -87,6 +87,10 @@ export const WINDOW_MIN = { meal: 180, drink: 60, bathroom: 45, hygiene: 120, sl
 const SESSIONS = ['fun', 'social'];
 export const SESSION_GAP_MIN = 45;
 export const SESSION_MAX_H = 3;
+export const ACTIVE_MEAL_WINDOW_MIN = 45;
+export const PENDING_MEAL_EXERCISE_MIN = 20;
+export const PENDING_OTHER_MIN = 15;
+const PORTION_RANK = { snack: 1, light: 2, normal: 3, heavy: 4 };
 
 /** The engine fields a day's rollover owns: never replayed (the replay keeps what the live runs decided). */
 const LEDGER = ['dailyIntake', 'dayTrackedMin', 'lastBalanceStep', 'dayExercise'];
@@ -126,11 +130,20 @@ const KIND_SYNONYMS = {
 const HYGIENE_SYNONYMS = { bath: 'shower', bathed: 'shower', showered: 'shower', quick_shower: 'freshen_up', rinse: 'freshen_up', wash_up: 'freshen_up', washed_up: 'freshen_up', washed_hands: 'wash_hands', handwash: 'wash_hands', sweat: 'sweaty', got_sweaty: 'sweaty', dirt: 'dirty', got_dirty: 'dirty' };
 const ENGAGEMENT_SYNONYMS = { engaged: 'loved', fun: 'mild', okay: 'mild', ok: 'mild', bored: 'boring', restless: 'boring' };
 const DURATION = ['short', 'medium', 'long'];
+const VALID_STATUSES = ['done', 'ongoing', 'going_to', 'started', 'cancelled'];
+const STATUS_SYNONYMS = {
+  planned: 'going_to', soon: 'going_to', intending: 'going_to', about_to: 'going_to',
+  starting: 'started', begun: 'started',
+  in_progress: 'ongoing', still_eating: 'ongoing', eating: 'ongoing',
+  finished: 'done', completed: 'done',
+  canceled: 'cancelled', dropped: 'cancelled', changed_mind: 'cancelled',
+};
 
 /**
  * One item of `events` as an event, with defaults for whatever is vague or missing; null when its kind is unknown.
  * `h` (hours ago it ended): a number ≥ 0 in quarter hours, 0 when missing; `name` a short name.
- * @returns {null|{ kind: string, h: number, name: string } & Object<string, any>}
+ * `status` is attached only when 'ongoing' | 'going_to' | 'started' | 'cancelled' (omitted when absent or 'done').
+ * @returns {null|{ kind: string, h: number, name: string, status?: string } & Object<string, any>}
  */
 export function readEvent(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
@@ -140,10 +153,14 @@ export function readEvent(item) {
   const n = num(item.h);
   const h = Number.isFinite(n) && n >= 0 ? Math.round(n * 4) / 4 : 0;
   const name = shortName(item.name);
+  const stRaw = own(item, 'status') ? word(item.status) : '';
+  const stVal = VALID_STATUSES.indexOf(stRaw) >= 0 ? stRaw : own(STATUS_SYNONYMS, stRaw) ? STATUS_SYNONYMS[stRaw] : null;
+  const status = stVal && stVal !== 'done' ? stVal : null;
+  const withSt = (o) => (status ? { ...o, status } : o);
   const base = { kind, h, name };
   if (kind === 'meal') {
     const portion = pick(item.portion, ['snack', 'light', 'normal', 'heavy'], said === 'snack' ? 'snack' : 'normal', { small: 'light', large: 'heavy', big: 'heavy', regular: 'normal' });
-    return { ...base, portion, profile: pick(item.profile, ['sugary', 'balanced', 'rich'], 'balanced', { sweet: 'sugary', fatty: 'rich', fried: 'rich', healthy: 'balanced' }) };
+    return withSt({ ...base, portion, profile: pick(item.profile, ['sugary', 'balanced', 'rich'], 'balanced', { sweet: 'sugary', fatty: 'rich', fried: 'rich', healthy: 'balanced' }) });
   }
   if (kind === 'drink') {
     const amount = pick(item.amount, ['sip', 'glass', 'bottle', 'large'], 'glass', { cup: 'glass', mug: 'glass', can: 'bottle', sips: 'sip' });
@@ -152,40 +169,40 @@ export function readEvent(item) {
     if (alcohol !== 'none' && type !== 'alcoholic') type = 'alcoholic';
     if (type === 'alcoholic' && alcohol === 'none') alcohol = 'light';
     if (type !== 'alcoholic') alcohol = 'none';
-    return { ...base, amount, type, alcohol };
+    return withSt({ ...base, amount, type, alcohol });
   }
-  if (kind === 'bathroom') return { ...base, name: '' };
+  if (kind === 'bathroom') return withSt({ ...base, name: '' });
   if (kind === 'hygiene') {
     const fromKind = said === 'shower' || said === 'bath' ? 'shower' : 'freshen_up';
-    return { ...base, name: '', action: pick(item.action, ['shower', 'freshen_up', 'wash_hands', 'sweaty', 'dirty'], fromKind, HYGIENE_SYNONYMS) };
+    return withSt({ ...base, name: '', action: pick(item.action, ['shower', 'freshen_up', 'wash_hands', 'sweaty', 'dirty'], fromKind, HYGIENE_SYNONYMS) });
   }
   if (kind === 'sleep' || kind === 'nap') {
     const s = num(item.slept_h);
     const slept = Number.isFinite(s) && s > 0 ? Math.min(16, Math.round(s * 4) / 4) : DEFAULT_SLEPT_H[kind];
-    return { ...base, name: '', slept: Math.max(0.25, slept) };
+    return withSt({ ...base, name: '', slept: Math.max(0.25, slept) });
   }
   if (kind === 'exercise') {
-    return {
+    return withSt({
       ...base, name: '',
       intensity: pick(item.intensity, ['light', 'moderate', 'intense'], 'moderate', { easy: 'light', hard: 'intense', vigorous: 'intense' }),
       focus: pick(item.focus, ['cardio', 'general', 'strength'], 'general', { weights: 'strength', running: 'cardio', run: 'cardio' }),
       duration: pick(item.duration, DURATION, 'medium'),
-    };
+    });
   }
   if (kind === 'fun') {
     // No name: Template 1 keeps no name for fun, so neither does this (review L6).
-    return { ...base, name: '', engagement: pick(item.engagement, ['loved', 'mild', 'boring'], 'mild', ENGAGEMENT_SYNONYMS), duration: pick(item.duration, DURATION, 'short') };
+    return withSt({ ...base, name: '', engagement: pick(item.engagement, ['loved', 'mild', 'boring'], 'mild', ENGAGEMENT_SYNONYMS), duration: pick(item.duration, DURATION, 'short') });
   }
   if (kind === 'social') {
-    return {
+    return withSt({
       ...base, name: '',
       mode: pick(item.mode, ['text', 'call', 'in_person', 'group'], 'in_person', { chat: 'text', texting: 'text', phone: 'call', person: 'in_person' }),
       tone: pick(item.tone, ['warm', 'casual', 'tense'], 'casual'),
       duration: pick(item.duration, DURATION, 'short'),
-    };
+    });
   }
   // intimacy
-  return { ...base, name: '', solo: pick(item.with, ['partner', 'solo'], said === 'masturbation' ? 'solo' : 'partner', { alone: 'solo', self: 'solo' }) === 'solo' };
+  return withSt({ ...base, name: '', solo: pick(item.with, ['partner', 'solo'], said === 'masturbation' ? 'solo' : 'partner', { alone: 'solo', self: 'solo' }) === 'solo' });
 }
 
 /**
@@ -228,7 +245,35 @@ export function saneLog(raw, now) {
   const log = raw && typeof raw === 'object' ? raw : {};
   const stamps = (Array.isArray(log.stamps) ? log.stamps : [])
     .filter((s) => { const x = Date.parse(s.t); return x <= t + 5 * MIN && x >= t - STAMP_KEEP_H * H; });
-  return { checkpoint: log.checkpoint || null, stamps, marks: Array.isArray(log.marks) ? log.marks : [] };
+  const pending = (Array.isArray(log.pending) ? log.pending : [])
+    .filter((p) => {
+      if (!p || typeof p !== 'object') return false;
+      const seen = Date.parse(p.firstSeenAt || p.confirmAt);
+      return Number.isFinite(seen) && seen <= t + 5 * MIN && t - seen <= EVENT_MAX_AGE_H * H;
+    })
+    .slice(-8);
+  const am = log.activeMeal;
+  const amAt = am && am.lastAt ? Date.parse(am.lastAt) : NaN;
+  const activeMeal = Number.isFinite(amAt) && amAt <= t + 5 * MIN && t - amAt <= ACTIVE_MEAL_WINDOW_MIN * MIN ? am : null;
+  return {
+    checkpoint: log.checkpoint || null,
+    stamps,
+    marks: Array.isArray(log.marks) ? log.marks : [],
+    pending,
+    activeMeal,
+    lastReadDiag: log.lastReadDiag || null,
+  };
+}
+
+/** Concise summary of deferred pending intents for Template 2 (`{{pending}}`). */
+export function pendingSummary(sceneLog, now) {
+  const list = saneLog(sceneLog, now).pending;
+  if (!list.length) return NOTHING_RECORDED;
+  const t0 = now.getTime();
+  return list.map((p) => {
+    const mins = Math.max(1, Math.round((t0 - Date.parse(p.firstSeenAt || p.lastSeenAt)) / MIN));
+    return `${p.kind}${p.label ? ` ${p.label}` : ''} (${mins}m ago)`;
+  }).join(', ');
 }
 
 /** A checkpoint usable at `now`: not in the future, at most REPLAY_MAX_H old, with every need's value. */
@@ -294,6 +339,10 @@ export function sinceHours(engine, now) {
 
 // ------------------------------------------------------------ screening: dedup and caps
 
+const dayCount = (stamps, k, t) => stamps
+  .filter((x) => capKind(x.k) === k && Date.parse(x.t) > t - 24 * H && Date.parse(x.t) <= t + 24 * H)
+  .reduce((n, x) => n + (x.n || 1), 0);
+
 /**
  * Which events of a read are applied, and when. `same` (the fingerprint did not change): none (layer 1). Each event's
  * stated time is `now − h` (for a sleep or nap, its end); older than EVENT_MAX_AGE_H: dropped. Then, oldest first,
@@ -302,7 +351,7 @@ export function sinceHours(engine, now) {
  * counts it; past SESSION_MAX_H from the session's start it is dropped); a kind past its cap for the read or for the
  * 24 h before it is dropped. Applied at the stated time clamped to [floor, now] (an event stated before the last read
  * that is not a duplicate is new: it is applied at the last read).
- * @param {{ events: ReturnType<typeof readEvent>[], stamps: Array<{ k: string, l: string, t: string, s?: string, n?: number }>, now: Date, floor: number, same: boolean }} r
+ * @param {{ events: ReturnType<typeof readEvent>[], stamps: Array<{ k: string, l: string, t: string, s?: string, n?: number, p?: string }>, now: Date, floor: number, same: boolean }} r
  */
 export function screenEvents({ events, stamps, now, floor, same }) {
   const t0 = now.getTime();
@@ -310,8 +359,6 @@ export function screenEvents({ events, stamps, now, floor, same }) {
   if (same) { out.dropped.same = events.length; return out; }
   const list = events.map((e, i) => ({ e, i, t: Math.round((t0 - e.h * H) / MIN) * MIN })).sort((a, b) => a.t - b.t || a.i - b.i);
   const perRead = {};
-  const dayCount = (k, t) => out.stamps.filter((x) => capKind(x.k) === k && Date.parse(x.t) > t - 24 * H && Date.parse(x.t) <= t + 24 * H)
-    .reduce((n, x) => n + (x.n || 1), 0);
   for (const { e, t } of list) {
     const k = capKind(e.kind);
     const label = labelOf(e);
@@ -325,16 +372,19 @@ export function screenEvents({ events, stamps, now, floor, same }) {
       session = mine.filter((x) => gap(x) <= SESSION_GAP_MIN).sort((x, y) => Date.parse(y.t) - Date.parse(x.t))[0] || null;
       if (session && t - Date.parse(session.s || session.t) > SESSION_MAX_H * H) { out.dropped.cap += 1; continue; }
     } else {
-      const dup = mine.some((x) => gap(x) <= NEAR_MIN[k] || (gap(x) <= LABEL_MIN[k] && sameLabel(x.l, label)))
-        || (t < floor && mine.some((x) => gap(x) <= WINDOW_MIN[k]));
+      const snackThenLunch = (x) => k === 'meal' && x.p === 'snack' && e.portion !== 'snack' && !sameLabel(x.l, label) && gap(x) >= 25;
+      const dup = mine.some((x) => !snackThenLunch(x) && (gap(x) <= NEAR_MIN[k] || (gap(x) <= LABEL_MIN[k] && sameLabel(x.l, label))))
+        || (t < floor && mine.some((x) => !snackThenLunch(x) && gap(x) <= WINDOW_MIN[k]));
       if (dup) { out.dropped.duplicate += 1; continue; }
     }
-    if ((perRead[k] || 0) >= PER_READ[k] || dayCount(k, t) >= PER_DAY[k]) { out.dropped.cap += 1; continue; }
+    if ((perRead[k] || 0) >= PER_READ[k] || dayCount(out.stamps, k, t) >= PER_DAY[k]) { out.dropped.cap += 1; continue; }
     if (session) {
       const latest = new Date(Math.max(Date.parse(session.t), t)).toISOString();
       out.stamps = out.stamps.map((x) => (x === session ? { ...x, l: label, t: latest, s: x.s || x.t, n: (x.n || 1) + 1 } : x));
     } else {
-      out.stamps.push({ k: e.kind, l: label, t: new Date(t).toISOString(), ...(SESSIONS.indexOf(k) >= 0 ? { s: new Date(t).toISOString() } : {}) });
+      const st = { k: e.kind, l: label, t: new Date(t).toISOString(), ...(SESSIONS.indexOf(k) >= 0 ? { s: new Date(t).toISOString() } : {}) };
+      if (e.kind === 'meal' && e.portion === 'snack') st.p = 'snack';
+      out.stamps.push(st);
     }
     perRead[k] = (perRead[k] || 0) + 1;
     out.accepted.push({ ...e, stated: t, at: Math.min(t0, Math.max(floor, t)) });
@@ -401,6 +451,197 @@ function actionsOf(accepted, floor, now) {
   return actions.sort((a, b) => a.at - b.at || a.seq - b.seq);
 }
 
+const samePendingTarget = (p, kind, label) => p.kind === kind && (!label || !p.label || p.label === label || sameLabel(p.label, label));
+
+/**
+ * Separates pending intentions ('going_to'/'started') and cancellations ('cancelled') from immediately applicable
+ * ('done'/'ongoing') events, and clears matching pending items once completed or ongoing.
+ */
+function resolvePending(events, existing, now) {
+  const t0 = now.getTime();
+  const nowIso = now.toISOString();
+  let pending = existing.slice();
+  const remaining = [];
+  let queuedCount = 0;
+  let cancelledCount = 0;
+  for (const e of events) {
+    const label = labelOf(e);
+    if (e.status === 'cancelled') {
+      pending = pending.filter((p) => !samePendingTarget(p, e.kind, label));
+      cancelledCount += 1;
+      continue;
+    }
+    if (e.status === 'going_to' || e.status === 'started') {
+      const delayMin = e.kind === 'meal' || e.kind === 'exercise' ? PENDING_MEAL_EXERCISE_MIN : PENDING_OTHER_MIN;
+      const idx = pending.findIndex((p) => samePendingTarget(p, e.kind, label));
+      const prev = idx >= 0 ? pending[idx] : null;
+      const firstSeenAt = prev ? prev.firstSeenAt : nowIso;
+      const confirmAt = prev ? prev.confirmAt : new Date(t0 + delayMin * MIN).toISOString();
+      const { status: _drop, ...clean } = e;
+      const cleanEv = { ...clean, h: 0 };
+      const item = {
+        id: `${e.kind}:${label || (prev ? prev.label : '')}`,
+        kind: e.kind,
+        label: label || (prev ? prev.label : ''),
+        event: cleanEv,
+        firstSeenAt,
+        lastSeenAt: nowIso,
+        confirmAt,
+      };
+      if (idx >= 0) pending[idx] = item;
+      else pending.push(item);
+      queuedCount += 1;
+      continue;
+    }
+    pending = pending.filter((p) => !samePendingTarget(p, e.kind, label));
+    remaining.push(e);
+  }
+  return { nextPending: pending.slice(-8), remaining, queuedCount, cancelledCount };
+}
+
+/**
+ * Splits incoming meals against an active ongoing meal (< 45m window) into incremental portion upgrades, silent no-ops,
+ * and brand-new events for `screenEvents`. Respects snack-then-lunch (>= 25m apart, different name, not ongoing).
+ */
+function coalesceMeals(events, activeMeal, stamps, now) {
+  let am = activeMeal ? { ...activeMeal } : null;
+  let nextStamps = stamps.slice();
+  const upgrades = [];
+  const toScreen = [];
+  let noops = 0;
+  const t0 = now.getTime();
+  const nowIso = now.toISOString();
+  for (const e of events) {
+    if (e.kind !== 'meal' || !am) { toScreen.push(e); continue; }
+    const label = labelOf(e);
+    const gapMin = Math.abs(t0 - Date.parse(am.lastAt)) / MIN;
+    const snackThenLunch = am.appliedPortion === 'snack' && e.status !== 'ongoing' && e.portion !== 'snack' && !sameLabel(am.label, label) && gapMin >= 25;
+    const matchesActive = gapMin <= ACTIVE_MEAL_WINDOW_MIN && !snackThenLunch
+      && (e.status === 'ongoing' || sameLabel(am.label, label) || (!label && !am.label) || PORTION_RANK[e.portion] > PORTION_RANK[am.appliedPortion]);
+    if (!matchesActive) { toScreen.push(e); continue; }
+    const newRank = PORTION_RANK[e.portion] || 3;
+    const oldRank = PORTION_RANK[am.appliedPortion] || 1;
+    if (newRank > oldRank) {
+      const toPts = (MEAL_INTAKE_PTS[e.portion] || 0) + (e.profile === 'sugary' || e.profile === 'rich' ? 0.5 : 0);
+      upgrades.push({
+        at: t0,
+        seq: 2,
+        type: 'meal_upgrade',
+        fromPortion: am.appliedPortion,
+        toPortion: e.portion,
+        fromPts: am.appliedPts,
+        toPts,
+        event: e,
+      });
+      am = {
+        ...am,
+        lastAt: nowIso,
+        label: label || am.label,
+        appliedPortion: e.portion,
+        appliedPts: toPts,
+        food: e.name || am.food,
+      };
+      // Update latest meal stamp in-place rather than pushing a second stamp.
+      for (let i = nextStamps.length - 1; i >= 0; i -= 1) {
+        if (nextStamps[i].k === 'meal') {
+          const st = { ...nextStamps[i], t: nowIso, l: am.label };
+          if (e.portion !== 'snack') delete st.p;
+          nextStamps[i] = st;
+          break;
+        }
+      }
+    } else {
+      noops += 1;
+      if (e.status === 'ongoing') am = { ...am, lastAt: nowIso };
+    }
+  }
+  return { toScreen, upgrades, noops, activeMeal: am, stamps: nextStamps };
+}
+
+/**
+ * Auto-confirms deferred pending intentions ('going_to' / 'started') once their 15-20m timer elapses without
+ * cancellation, applying them through applySceneEvents and syncing `needs` via `advance`.
+ * @param {import('./state.js').Entry} entry
+ * @param {{ profile: import('./state.js').Profile, tz: string, now: Date, kinId?: string|null }} opts
+ * @returns {{ entry: import('./state.js').Entry, confirmed: number }}
+ */
+export function flushPendingIntents(entry, { profile, tz, now, kinId = null }) {
+  if (!entry || entry.phase !== 'tracking' || !entry.engine) return { entry, confirmed: 0 };
+  const engine = /** @type {any} */ (entry.engine);
+  const t0 = now.getTime();
+  const nowIso = now.toISOString();
+  const rawPending = engine.sceneLog && Array.isArray(engine.sceneLog.pending) ? engine.sceneLog.pending : [];
+  const log = saneLog(engine.sceneLog, now);
+  const due = [];
+  const kept = [];
+  for (const p of log.pending) {
+    if (Date.parse(p.confirmAt) <= t0 && t0 - Date.parse(p.firstSeenAt || p.lastSeenAt) <= EVENT_MAX_AGE_H * H) due.push(p);
+    else kept.push(p);
+  }
+  if (!due.length) {
+    if (log.pending.length === rawPending.length) return { entry, confirmed: 0 };
+    const nextLog = { ...(engine.sceneLog || { checkpoint: null, stamps: log.stamps, marks: log.marks }), pending: kept };
+    return { entry: { ...entry, engine: { ...engine, sceneLog: nextLog } }, confirmed: 0 };
+  }
+
+  let state = { ...engine };
+  const values = { ...state.values };
+  const stamps = log.stamps.slice();
+  let activeMeal = log.activeMeal;
+  const refills = [];
+  const toApply = [];
+  let applied = 0;
+
+  for (const p of due) {
+    const ev = readEvent(p.event);
+    if (!ev || ev.kind === 'sleep' || ev.kind === 'nap') continue;
+    const k = capKind(ev.kind);
+    if (dayCount(stamps, k, t0) >= PER_DAY[k]) continue;
+    const recentSame = stamps.some((s) => capKind(s.k) === k && Math.abs(t0 - Date.parse(s.t)) / MIN <= 15);
+    if (recentSame) continue;
+    const label = labelOf(ev);
+    const st = { k: ev.kind, l: label, t: nowIso };
+    if (ev.kind === 'meal' && ev.portion === 'snack') st.p = 'snack';
+    stamps.push(st);
+    toApply.push(ev);
+    if (ev.kind === 'meal') {
+      const pts = (MEAL_INTAKE_PTS[ev.portion] || 0) + (ev.profile === 'sugary' || ev.profile === 'rich' ? 0.5 : 0);
+      activeMeal = { startedAt: nowIso, lastAt: nowIso, label, appliedPortion: ev.portion, appliedPts: pts, food: ev.name || '' };
+    }
+  }
+
+  if (toApply.length) {
+    const before = { ...values };
+    applySceneEvents({ values, state, profile, health: entry.health || null, events: toApply.map(engineEvent), at: now, kinId: null, tz });
+    for (const ev of toApply) {
+      const need = MAIN_NEED[ev.kind];
+      if (values[need] !== undefined) {
+        refills.push({ need, at: nowIso, what: refillText(ev), where: 'in the chat', delta: Math.round(values[need] - before[need]) });
+      }
+      applied += 1;
+    }
+  }
+
+  const needs = {};
+  for (const id of Object.keys(entry.needs)) {
+    const n = entry.needs[id];
+    const fresh = refills.filter((r) => r.need === id).map(({ need, ...r }) => r);
+    needs[id] = { ...n, recent: [...fresh, ...n.recent].slice(0, 5) };
+  }
+  const updated = { ...entry, needs, engine: { ...state, values, at: nowIso, sceneLog: null } };
+  const moved = advance(updated, { profile, tz, now, kinId });
+  const done = /** @type {any} */ (moved.engine);
+  const outLog = {
+    checkpoint: checkpointOf(done, moved.health),
+    stamps: stamps.sort((a, b) => Date.parse(a.t) - Date.parse(b.t)).slice(-STAMPS_MAX),
+    marks: log.marks,
+    pending: kept,
+    activeMeal,
+    lastReadDiag: log.lastReadDiag,
+  };
+  return { entry: { ...moved, tellsToday: entry.tellsToday, engine: { ...done, sceneLog: outLog } }, confirmed: applied };
+}
+
 /**
  * A read's events and sleep state applied to an entry already brought to `now` (advance). With a usable checkpoint
  * the body is re-simulated from it to now with each event at its time; without one (the first read, a damaged, future
@@ -422,6 +663,7 @@ function actionsOf(accepted, floor, now) {
 export function applySceneRead(entry, { read, same, live, quiet = true, now, profile, tz, kinId = null }) {
   const engine = /** @type {any} */ (entry.engine);
   const t0 = now.getTime();
+  const nowIso = now.toISOString();
   const ids = Object.keys(engine.values);
   const log = saneLog(engine.sceneLog, now);
   const cp = usableCheckpoint(log.checkpoint, now, ids) ? log.checkpoint : null;
@@ -429,10 +671,47 @@ export function applySceneRead(entry, { read, same, live, quiet = true, now, pro
   // Not quiet (the person just wrote and the newest message is theirs): an ongoing sleep or nap is not believed,
   // stated as sleep_state or in the events alike (re-review N1).
   const ongoingSleep = (e) => (e.kind === 'sleep' || e.kind === 'nap') && e.h === 0;
-  const events = quiet ? read.events : read.events.filter((e) => !ongoingSleep(e));
-  const screened = screenEvents({ events, stamps: log.stamps, now, floor, same });
-  const dropped = Object.values(screened.dropped).reduce((a, b) => a + b, 0) + read.events.length - events.length;
-  const actions = actionsOf(screened.accepted, floor, now);
+  const visible = quiet ? read.events : read.events.filter((e) => !ongoingSleep(e));
+  const pendingRes = same
+    ? { nextPending: log.pending, remaining: visible, queuedCount: 0, cancelledCount: 0 }
+    : resolvePending(visible, log.pending, now);
+  const coalesced = same
+    ? { toScreen: pendingRes.remaining, upgrades: [], noops: 0, activeMeal: log.activeMeal, stamps: log.stamps }
+    : coalesceMeals(pendingRes.remaining, log.activeMeal, log.stamps, now);
+  const screened = screenEvents({ events: coalesced.toScreen, stamps: coalesced.stamps, now, floor, same });
+  let nextActiveMeal = coalesced.activeMeal;
+  for (const acc of screened.accepted) {
+    if (acc.kind === 'meal') {
+      const pts = (MEAL_INTAKE_PTS[acc.portion] || 0) + (acc.profile === 'sugary' || acc.profile === 'rich' ? 0.5 : 0);
+      nextActiveMeal = {
+        startedAt: new Date(acc.at).toISOString(),
+        lastAt: nowIso,
+        label: labelOf(acc),
+        appliedPortion: acc.portion,
+        appliedPts: pts,
+        food: acc.name || '',
+      };
+    }
+  }
+  const appliedCount = screened.accepted.length + coalesced.upgrades.length;
+  const dropped = Object.values(screened.dropped).reduce((a, b) => a + b, 0) + (read.events.length - visible.length) + coalesced.noops;
+  const diagReason = same ? 'same_turn'
+    : !read.events.length ? 'no_events'
+      : appliedCount > 0 && pendingRes.queuedCount > 0 ? 'mixed'
+        : appliedCount > 0 ? 'applied'
+          : pendingRes.queuedCount > 0 ? 'pending'
+            : pendingRes.cancelledCount > 0 ? 'cancelled'
+              : 'deduped';
+  const lastReadDiag = {
+    at: nowIso,
+    turnChanged: !same,
+    rawCount: read.events.length,
+    appliedCount,
+    droppedCount: dropped + pendingRes.cancelledCount,
+    pendingCount: pendingRes.nextPending.length,
+    reason: diagReason,
+  };
+  const actions = [...actionsOf(screened.accepted, floor, now), ...coalesced.upgrades].sort((a, b) => a.at - b.at || a.seq - b.seq);
   let sleepState = same ? null : read.sleepState;
   if ((sleepState === 'asleep' || sleepState === 'napping') && !quiet) sleepState = null;
   // The chat unchanged and the Kin still asleep in a sleep the scene holds: held again (re-review N4).
@@ -440,7 +719,17 @@ export function applySceneRead(entry, { read, same, live, quiet = true, now, pro
   const wantsChange = holdAgain || (sleepState && (sleepState === 'awake' ? live && (engine.asleep || isAsleep(now, profile, tz)) : !engine.asleep));
   const nowHealth = entry.health || null;
   if (!actions.length && !wantsChange) {
-    const quietEngine = { ...engine, sceneLog: { checkpoint: checkpointOf(engine, nowHealth), stamps: screened.stamps, marks: [] } };
+    const quietEngine = {
+      ...engine,
+      sceneLog: {
+        checkpoint: checkpointOf(engine, nowHealth),
+        stamps: screened.stamps,
+        marks: [],
+        pending: pendingRes.nextPending,
+        activeMeal: nextActiveMeal,
+        lastReadDiag,
+      },
+    };
     return { entry: { ...entry, engine: quietEngine }, applied: 0, dropped, slept: null };
   }
 
@@ -548,7 +837,16 @@ export function applySceneRead(entry, { read, same, live, quiet = true, now, pro
       }
     }
     else if (a.type === 'wake') wakeNow(a.at);
-    else {
+    else if (a.type === 'meal_upgrade') {
+      const beforeH = values.hunger;
+      const gain = applyMealUpgrade({
+        values, state, fromPortion: a.fromPortion, toPortion: a.toPortion, fromPts: a.fromPts, toPts: a.toPts,
+        mealProfile: a.event.profile, food: a.event.name, health, at: new Date(a.at),
+      });
+      if (values.hunger !== undefined && (gain > 0 || values.hunger > beforeH)) {
+        refills.push({ need: 'hunger', at: new Date(a.at).toISOString(), what: refillText(a.event), where: 'in the chat', delta: Math.round(values.hunger - beforeH) });
+      }
+    } else {
       // A turn's intake goes into the open day's ledger, whatever day it was stated on (review L1: a dinner at 23:30
       // read at 00:30 would otherwise count in no day).
       const before = { ...values };
@@ -591,6 +889,20 @@ export function applySceneRead(entry, { read, same, live, quiet = true, now, pro
   }
   const moved = advance({ ...entry, needs, engine: { ...next, sceneLog: null } }, { profile, tz, now, kinId });
   const done = /** @type {any} */ (moved.engine);
-  const out = { ...moved, tellsToday: entry.tellsToday, engine: { ...done, sceneLog: { checkpoint: checkpointOf(done, moved.health), stamps: screened.stamps, marks: [] } } };
-  return { entry: out, applied: screened.accepted.length, dropped, slept };
+  const out = {
+    ...moved,
+    tellsToday: entry.tellsToday,
+    engine: {
+      ...done,
+      sceneLog: {
+        checkpoint: checkpointOf(done, moved.health),
+        stamps: screened.stamps,
+        marks: [],
+        pending: pendingRes.nextPending,
+        activeMeal: nextActiveMeal,
+        lastReadDiag,
+      },
+    },
+  };
+  return { entry: out, applied: appliedCount, dropped, slept };
 }

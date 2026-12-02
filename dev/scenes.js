@@ -198,6 +198,131 @@ export const SCENES = [
     id: 'no-kin', title: 'No Kin attached', kins: [],
     build: (now, tz) => ({ status: { v: 1, kins: {} }, settings: { v: 1, kinId: null, theme: 'warm', tz, tellBody: true, profiles: {} } }),
   },
+  {
+    id: 'pending-intent', title: 'Bianca: pending meal intention (going_to pasta)', kins: [bianca],
+    build: (now, tz) => {
+      const t = clockFor(now);
+      const base = roughDay(now);
+      return {
+        status: {
+          v: 1,
+          runVersion: APP_VERSION,
+          kins: {
+            [bianca.id]: {
+              ...base,
+              away: null,
+              engine: {
+                at: t.ago(5),
+                lastUserActivityAt: t.ago(5),
+                awaySince: null,
+                values: Object.fromEntries(Object.entries(base.needs).map(([k, v]) => [k, v.value])),
+                scene: { mode: 'active', idleSteps: 0, lastReadAt: t.ago(5), nextReadAt: t.ahead(10) },
+                sceneLog: {
+                  checkpoint: null,
+                  stamps: [],
+                  marks: [],
+                  pending: [{ id: 'meal:pasta', kind: 'meal', label: 'pasta', event: { kind: 'meal', h: 0, name: 'pasta', portion: 'normal', profile: 'balanced' }, firstSeenAt: t.ago(5), lastSeenAt: t.ago(5), confirmAt: t.ahead(15) }],
+                  activeMeal: null,
+                  lastReadDiag: { at: t.ago(5), turnChanged: true, rawCount: 1, appliedCount: 0, droppedCount: 0, pendingCount: 1, reason: 'pending' },
+                },
+              },
+            },
+          },
+        },
+        settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: { [bianca.id]: biancaProfile(now) } },
+      };
+    },
+  },
+  {
+    id: 'meal-coalescing', title: 'Bianca: ongoing lunch coalescing & snack-then-lunch', kins: [bianca],
+    build: (now, tz) => {
+      const t = clockFor(now);
+      const base = roughDay(now);
+      return {
+        status: {
+          v: 1,
+          runVersion: APP_VERSION,
+          kins: {
+            [bianca.id]: {
+              ...base,
+              away: null,
+              needs: { ...base.needs, hunger: { ...base.needs.hunger, value: 78 } },
+              engine: {
+                at: t.ago(5),
+                lastUserActivityAt: t.ago(5),
+                awaySince: null,
+                values: { ...Object.fromEntries(Object.entries(base.needs).map(([k, v]) => [k, v.value])), hunger: 78 },
+                dailyIntake: 3,
+                lastFood: 'pasta',
+                lastMealAt: t.ago(5),
+                scene: { mode: 'active', idleSteps: 0, lastReadAt: t.ago(5), nextReadAt: t.ahead(10) },
+                sceneLog: {
+                  checkpoint: null,
+                  stamps: [
+                    { k: 'meal', l: 'apple', t: t.ago(120), p: 'snack' },
+                    { k: 'meal', l: 'pasta', t: t.ago(5) },
+                  ],
+                  marks: [],
+                  pending: [],
+                  activeMeal: { startedAt: t.ago(20), lastAt: t.ago(5), label: 'pasta', appliedPortion: 'light', appliedPts: 2, food: 'pasta' },
+                  lastReadDiag: { at: t.ago(5), turnChanged: true, rawCount: 1, appliedCount: 1, droppedCount: 0, pendingCount: 0, reason: 'applied' },
+                },
+              },
+            },
+          },
+        },
+        settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: { [bianca.id]: biancaProfile(now) } },
+      };
+    },
+  },
+  {
+    id: 'away-autonomy', title: 'Bianca: offscreen away autonomy (unsent [away] summary)', kins: [bianca],
+    build: (now, tz) => {
+      const t = clockFor(now);
+      const base = roughDay(now);
+      const needs = {
+        ...base.needs,
+        hunger: { ...base.needs.hunger, value: 76, told: null, lastChargedRank: 0 },
+        thirst: { ...base.needs.thirst, value: 74, told: null, lastChargedRank: 0 },
+        bladder: { ...base.needs.bladder, value: 82, told: null, lastChargedRank: 0 },
+        hygiene: { ...base.needs.hygiene, value: 94, told: null, lastChargedRank: 0 },
+        fun: { ...base.needs.fun, value: 68, told: null, lastChargedRank: 0 },
+      };
+      return {
+        status: {
+          v: 1,
+          runVersion: APP_VERSION,
+          kins: {
+            [bianca.id]: {
+              ...base,
+              inChatSince: null,
+              needs,
+              away: {
+                from: t.ago(240),
+                to: t.ago(15),
+                toldAt: null,
+                items: [
+                  { at: t.ago(180), kind: 'hygiene', what: 'Took a shower', event: true },
+                  { at: t.ago(120), kind: 'meal', what: 'Had lunch', event: true },
+                  { at: t.ago(90), kind: 'drink', what: 'Drank a glass of water', event: true },
+                  { at: t.ago(45), kind: 'fun', what: 'Read for a bit', event: true },
+                ],
+                alsoSent: [],
+              },
+              engine: {
+                at: t.ago(15),
+                lastUserActivityAt: t.ago(300),
+                awaySince: t.ago(240),
+                values: Object.fromEntries(Object.entries(needs).map(([k, v]) => [k, v.value])),
+                scene: { mode: 'idle', idleSteps: 3, lastReadAt: t.ago(15), nextReadAt: t.ahead(15) },
+              },
+            },
+          },
+        },
+        settings: { v: 1, kinId: bianca.id, theme: 'warm', tz, tellBody: true, profiles: { [bianca.id]: biancaProfile(now) } },
+      };
+    },
+  },
 ];
 
 /** What the stand-in Kin answers at first (editable in the harness): Bianca's JSON v2, with desire invalid so retry shows. */

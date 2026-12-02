@@ -30,7 +30,7 @@ const NOT_FOUND = /^kin:\s*404\b/im;
  * The kin command as functions. `bin` is `kin` inside a run; KIN_BIN=/path/kin.mjs runs the downloadable kin.mjs with
  * node (with KIN_MOCK set, as the guide describes, every call is recorded and answered without touching anything).
  */
-export function createKin({ bin = process.env.KIN_BIN || 'kin', defaultTimeoutMs = 30000 } = {}) {
+export function createKin({ bin = process.env.KIN_BIN || 'kin', defaultTimeoutMs = 30000, putRetryDelayMs = 1200 } = {}) {
   const viaNode = bin.endsWith('.mjs') || bin.endsWith('.js');
 
   /**
@@ -45,7 +45,12 @@ export function createKin({ bin = process.env.KIN_BIN || 'kin', defaultTimeoutMs
       const child = execFile(cmd, argv, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
         if (!err) { resolve(stdout); return; }
         const missingFile = typeof err.code === 'number' && args[0] === 'files' && args[1] === 'get' && NOT_FOUND.test(stderr);
-        const reason = err.code === 'ENOENT' ? 'the kin command was not found' : serviceProblem(err.killed ? 'timeout' : stderr);
+        const isBusy = err.code === 75 || /\b(?:429|rate.?limit(?:ed)?)\b/i.test(stderr);
+        const reason = err.code === 'ENOENT'
+          ? 'the kin command was not found'
+          : isBusy
+            ? 'service busy'
+            : serviceProblem(err.killed ? 'timeout' : stderr);
         reject(new KinError(reason, missingFile));
       });
       child.stdin?.on('error', () => {}); // kin may exit before reading stdin
@@ -59,11 +64,14 @@ export function createKin({ bin = process.env.KIN_BIN || 'kin', defaultTimeoutMs
       return call(['ask', ...(kin ? ['--kin', kin] : []), prompt], { timeoutMs });
     },
     /**
-     * Tells the Kin a plain fact: a note with a key and a ttl in hours. Whether a newer note of the same key replaces
-     * the last one is not confirmed yet (spec, section 12.1), so every note KinState sends is complete on its own.
+     * Tells the Kin a plain fact: a note with a key and a ttl in hours (`--ttl 0` revokes immediately).
+     * Confirmed Kindroid contract: a new tell with the same key replaces the prior one; max 1,000 chars.
      */
     async tell(fact, { kin, key, ttl, timeoutMs } = {}) {
-      const args = ['tell', ...(kin ? ['--kin', kin] : []), ...(key ? ['--key', key] : []), ...(ttl ? ['--ttl', String(ttl)] : []), fact];
+      const raw = String(fact == null ? '' : fact).trim().slice(0, 1000);
+      const safeFact = raw.startsWith('-') ? ' ' + raw.slice(0, 999) : raw;
+      const hasTtl = ttl !== undefined && ttl !== null;
+      const args = ['tell', ...(kin ? ['--kin', kin] : []), ...(key ? ['--key', key] : []), ...(hasTtl ? ['--ttl', String(ttl)] : []), safeFact];
       await call(args, timeoutMs ? { timeoutMs } : {});
     },
     /** A file of the program's folder as text, or null when it does not exist yet. Any other failure throws. */
@@ -76,9 +84,15 @@ export function createKin({ bin = process.env.KIN_BIN || 'kin', defaultTimeoutMs
         throw e;
       }
     },
-    /** Saves text as a file of the program's folder: `kin files put <path>` with the body on stdin. */
+    /** Saves text as a file of the program's folder: `kin files put <path>` with the body on stdin (retries once on 429/75). */
     async put(path, text) {
-      await call(['files', 'put', path], { input: String(text) });
+      try {
+        await call(['files', 'put', path], { input: String(text) });
+      } catch (e) {
+        if (!(e instanceof KinError) || e.message !== 'service busy') throw e;
+        await new Promise((r) => setTimeout(r, putRetryDelayMs));
+        await call(['files', 'put', path], { input: String(text) });
+      }
     },
     /** The Kins attached to the program: [{ id, name }] (kin kins prints one per line: id, a tab, the name). */
     async kins() {

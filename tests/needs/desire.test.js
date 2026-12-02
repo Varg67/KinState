@@ -97,8 +97,8 @@ test('desire bands, nextChanges, bodyNote words', () => {
   assert.equal(factOf('desire', 14.49), 'Very high desire');
   const n = nextChanges({ values: { desire: 59.9 }, state: eng(), now: D(AT), profile: prof(), tz: UTC, health: null });
   assert.deepEqual(n.desire, { text: 'Desire a bit high', at: '2026-11-29T18:05:00.000Z' }); // 10.4/3.45 h = 180.9 min → 185
-  assert.equal(bodyNote({ needs: allNeeds({ desire: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Desire: a bit high (40)');
-  assert.equal(bodyNote({ needs: allNeeds({ desire: 20 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Desire: high desire (20)');
+  assert.equal(bodyNote({ needs: allNeeds({ desire: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Desire: a bit high');
+  assert.equal(bodyNote({ needs: allNeeds({ desire: 20 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Desire: high desire · You can act on this naturally in the scene or mention it if it fits.');
 });
 
 test('desire edge cases: 0 stays 0, zero-length, backwards', () => {

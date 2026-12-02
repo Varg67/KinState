@@ -71,7 +71,7 @@ test('social bands, nextChanges, bodyNote', () => {
   // with a chat just now: 15 min refilling first (+9.8 / h to 62.35), then 4 / h down to 49.5
   const n2 = nextChanges({ values: { social: 59.9 }, state: chat(0), now: D(AT), profile: prof(), tz: UTC, health: null });
   assert.deepEqual(n2.social, { text: 'Wants company', at: '2026-11-29T18:30:00.000Z' });
-  assert.equal(bodyNote({ needs: allNeeds({ social: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Social: wants company (40)');
+  assert.equal(bodyNote({ needs: allNeeds({ social: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Social: wants company');
 });
 
 test('social edge cases: 0, zero-length, backwards', () => {

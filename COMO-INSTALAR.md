@@ -15,7 +15,7 @@ O endereço aponta para um **commit**, não para um branch: assim o agente pega 
 - **Mensagens prontas, com o commit preenchido:** depois do push, rode `npm run install-prompt` (ou peça ao Claude para rodar). Ele imprime as mensagens abaixo com o commit e o tamanho e o SHA-256 de cada arquivo.
 - **À mão:** troque `<commit>` pelo hash completo do commit em cada mensagem.
 
-## Os 32 arquivos que o Kindroid usa
+## Os 33 arquivos que o Kindroid usa
 
 ```
 kin.json
@@ -23,6 +23,7 @@ package.json
 main.js
 run/kin.js
 run/program.js
+src/core/away.js
 src/core/bootstrap.js
 src/core/constants.js
 src/core/cycle.js
@@ -52,7 +53,7 @@ sample/settings.json
 sample/status.json
 ```
 
-O resto do repositório (`tests/`, `dev/`, `scripts/`, `docs/`) é só para desenvolver e testar: o Kindroid não precisa. **Para atualizar, mande sempre os 32 juntos**: eles dependem uns dos outros, e uma mistura de arquivos novos e velhos pode quebrar o app.
+O resto do repositório (`tests/`, `dev/`, `scripts/`, `docs/`) é só para desenvolver e testar: o Kindroid não precisa. **Para atualizar, mande sempre os 33 juntos**: eles dependem uns dos outros, e uma mistura de arquivos novos e velhos pode quebrar o app.
 
 ## As mensagens para o agente, em ordem
 
@@ -70,7 +71,7 @@ Open this raw GitHub file: https://raw.githubusercontent.com/Varg67/KinState/<co
 Starting from the same raw GitHub revision, open main.js and follow its local imports. Which file and function handle the screen's action? List the files you successfully opened.
 ```
 
-**Resposta certa:** a função `onAction` em `run/program.js`, e os 23 arquivos: `main.js`, `run/kin.js`, `run/program.js`, `src/core/bootstrap.js`, `src/core/constants.js`, `src/core/cycle.js`, `src/core/engine.js`, `src/core/errors.js`, `src/core/events.js`, `src/core/health.js`, `src/core/json.js`, `src/core/mood.js`, `src/core/needs.js`, `src/core/notes.js`, `src/core/physical.js`, `src/core/prompts.js`, `src/core/relationships.js`, `src/core/rng.js`, `src/core/scene.js`, `src/core/sceneQuestion.js`, `src/core/state.js`, `src/core/time.js`, `src/core/tracker.js`.
+**Resposta certa:** a função `onAction` em `run/program.js`, e os 24 arquivos: `main.js`, `run/kin.js`, `run/program.js`, `src/core/away.js`, `src/core/bootstrap.js`, `src/core/constants.js`, `src/core/cycle.js`, `src/core/engine.js`, `src/core/errors.js`, `src/core/events.js`, `src/core/health.js`, `src/core/json.js`, `src/core/mood.js`, `src/core/needs.js`, `src/core/notes.js`, `src/core/physical.js`, `src/core/prompts.js`, `src/core/relationships.js`, `src/core/rng.js`, `src/core/scene.js`, `src/core/sceneQuestion.js`, `src/core/state.js`, `src/core/time.js`, `src/core/tracker.js`.
 
 ### 3. Seguir a tela
 
@@ -83,13 +84,14 @@ Open screen/index.html from the same revision and follow its local scripts, styl
 ### 4. Copiar para o projeto do Workshop
 
 ```
-Copy the KinState app from the verified raw GitHub revision into the current Workshop project. Copy exactly these 32 files, each from https://raw.githubusercontent.com/Varg67/KinState/<commit>/<path>, saved at the same path, exactly as downloaded: do not rewrite, shorten or "improve" anything. Keep kin.json at the project root.
+Copy the KinState app from the verified raw GitHub revision into the current Workshop project. Copy exactly these 33 files, each from https://raw.githubusercontent.com/Varg67/KinState/<commit>/<path>, saved at the same path, exactly as downloaded: do not rewrite, shorten or "improve" anything. Keep kin.json at the project root.
 
 kin.json
 package.json
 main.js
 run/kin.js
 run/program.js
+src/core/away.js
 src/core/bootstrap.js
 src/core/constants.js
 src/core/cycle.js

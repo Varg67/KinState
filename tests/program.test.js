@@ -78,7 +78,7 @@ test('Start tracking: answers become the 10 needs, Kin gets factual [body] with 
   assert.deepEqual(e.cycle, { phase: 'pms', day: 25, length: 28, late: 0, flow: null, cramps: 0, pregnancy: null, postpartumWeek: null });
   assert.equal(e.engine.cycleState.start, '2026-11-04', 'the evolving cycle is seeded from the profile, in status.json');
   assert.deepEqual(fake.tells().map((t) => [t[1], t[2].key, t[2].ttl]), [
-    ['[body, 9:10 PM] Hygiene: needs a shower (31, last showered 26 h ago)', 'body', 3],
+    ['[body, 9:10 PM] Hygiene: needs a shower (last showered 26 h ago)', 'body', 3],
     ['[cycle] Period due in a few days.', 'cycle', 6],
   ]);
   assert.deepEqual(e.needs.hygiene.told, { text: 'Needs a shower', at: '2026-11-29T00:10:00.000Z' });
@@ -98,7 +98,7 @@ test('every 15 minutes: only the selected Kin, its needs moved on, and a note on
   assert.equal(fake.entry().needs.hunger.value, 58);
   fake.advance(45);
   await run(fake, TICK);
-  assert.deepEqual(fake.tells().map((t) => t[1]), ['[body, 10:10 PM] Hygiene: feeling dirty (28, last showered 27 h ago)']);
+  assert.deepEqual(fake.tells().map((t) => t[1]), ['[body, 10:10 PM] Hygiene: feeling dirty (last showered 27 h ago) · You can act on this naturally in the scene or mention it if it fits.']);
   fake.settings({ kinId: null });
   fake.calls.length = 0;
   assert.deepEqual(await run(fake, TICK), { ok: true, message: 'No Kin is selected.' });

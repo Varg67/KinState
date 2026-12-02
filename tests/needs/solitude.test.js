@@ -64,7 +64,7 @@ test('solitude bands, nextChanges, bodyNote', () => {
   assert.deepEqual(n.solitude, { text: 'Could use some quiet space', at: '2026-11-29T15:20:00.000Z' }); // 5.5/20 h = 16.5 min
   const alone = nextChanges({ values: { solitude: 55 }, state: eng(), now: D(AT), profile: prof(), tz: UTC, health: null });
   assert.equal(alone.solitude, null, 'alone it only rises');
-  assert.equal(bodyNote({ needs: allNeeds({ solitude: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Solitude: could use some quiet space (40)');
+  assert.equal(bodyNote({ needs: allNeeds({ solitude: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text, '[body, 3:00 PM] Solitude: could use some quiet space');
 });
 
 test('solitude edge cases: 100 stays 100, zero-length, backwards', () => {

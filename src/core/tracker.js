@@ -358,6 +358,6 @@ export function startTracking(entry, { profile, tz, now, kinId = null }) {
   return advance({
     ...fresh,
     needs,
-    engine: { ...emptyEngine(), ...(b ? b.body : {}), at, values },
+    engine: { ...emptyEngine(), ...(b ? b.body : {}), at, values, lastUserActivityAt: now.toISOString(), awaySince: null },
   }, { profile, tz, now, kinId });
 }

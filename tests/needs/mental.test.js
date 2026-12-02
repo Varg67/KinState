@@ -102,7 +102,7 @@ test('mental bands, nextChanges (Sunday vs Monday work), bodyNote', () => {
   const mon = nextChanges({ values: { mental: 59.9 }, state: eng(), now: D('2026-11-30T13:00:00Z'), profile: prof(), tz: SP, health: null });
   assert.deepEqual(mon.mental, { text: 'Head feels a bit tired, could use a short break', at: '2026-11-30T15:10:00.000Z' }); // 127.3 min → 130
   assert.equal(bodyNote({ needs: allNeeds({ mental: 40 }), note: null, bladderToldAt: null, engine: eng(), now: D(AT), tz: UTC }).text,
-    '[body, 3:00 PM] Mental: head feels a bit tired, could use a short break (40)');
+    '[body, 3:00 PM] Mental: head feels a bit tired, could use a short break');
 });
 
 test('mental edge cases: 0 and 100, zero-length, backwards, huge gap in range', () => {

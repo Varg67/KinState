@@ -41,7 +41,7 @@ test('the screen’s Ask, then Start tracking, through the real main.js: kin end
   assert.equal(e.mood.cause, 'my sister cancelled our lunch, she’s again', 'split inside a UTF-8 character, still read whole');
   const tell = r.calls().find((c) => c[0] === 'tell');
   assert.deepEqual(tell.slice(0, 7), ['tell', '--kin', 'k1', '--key', 'body', '--ttl', '3']);
-  assert.match(tell[7], /^\[body, \d{1,2}:\d{2} [AP]M\] Hygiene: needs a shower \(31, last showered \d+ h ago\)$/);
+  assert.match(tell[7], /^\[body, \d{1,2}:\d{2} [AP]M\] Hygiene: needs a shower \(last showered \d+ h ago\)$/);
   assert.deepEqual(r.ends()[1], ['end', 'Status updated.']);
   assert.match(t.stderr, /\[kinstate\] kin ask: \d+ characters in \d+ ms/, 'diagnostics on stderr');
   assert.doesNotMatch(t.stderr + JSON.stringify(r.ends()), /sister|irritated|pasta/, 'never the Kin’s words in the logs or kin end');
