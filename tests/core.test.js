@@ -45,7 +45,8 @@ test('the mood line names what it is about, and the person is "you"', () => {
 });
 
 test('settings: damaged data falls back to defaults, legacy traits migrate, and impossible calendar dates are rejected', () => {
-  assert.deepEqual(normalizeSettings('not json'), { v: 1, kinId: null, theme: 'warm', tz: 'UTC', tellBody: true, scenePaused: false, profiles: {} });
+  // Phase 3 intentionally extends settings.json with runMode ('play') and dispatchIntervalMin (15).
+  assert.deepEqual(normalizeSettings('not json'), { v: 1, kinId: null, theme: 'warm', tz: 'UTC', tellBody: true, scenePaused: false, runMode: 'play', dispatchIntervalMin: 15, profiles: {} });
   const s = normalizeSettings({
     kinId: 'k',
     theme: 'neon',

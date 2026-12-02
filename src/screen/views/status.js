@@ -5,6 +5,7 @@ import { icon, spinner } from '../icons.js';
 import { NEEDS, bandOf, factOf, moodLine, CONDITIONS, STAGES, CYCLE_PHASES } from '../../core/needs.js';
 import { formatClock, formatRelative } from '../../core/format.js';
 import { CHECK_EVERY_MIN } from '../../core/constants.js';
+import { DISPATCH_INTERVAL_MIN, DISPATCH_INTERVAL_MAX, DISPATCH_INTERVAL_STEP, normalizeDispatchInterval } from '../../core/screenState.js';
 import { avatar, squares, fact, possessive, renderProblem, SHAPE_WORDS } from './common.js';
 import { renderKinList } from './kinList.js';
 import { renderFirstActivation } from './bootstrap.js';
@@ -138,38 +139,123 @@ function renderMood(v, kin, entry) {
   ];
 }
 
+function formatIntervalMin(min) {
+  if (min < 60) return `Every ${min} min`;
+  if (min % 60 === 0) return `Every ${min / 60} h`;
+  return `Every ${Math.floor(min / 60)} h ${min % 60} min`;
+}
+
+function formatReadDiag(d, v) {
+  if (!d) return null;
+  let msg;
+  if (d.reason === 'same_turn' || !d.turnChanged) {
+    msg = d.pendingCount ? `Last read: no new chat activity (${d.pendingCount} pending)` : 'Last read: no new chat activity';
+  } else {
+    const parts = [];
+    if (d.appliedCount) parts.push(`${d.appliedCount} applied`);
+    if (d.pendingCount) parts.push(`${d.pendingCount} pending`);
+    if (d.droppedCount) parts.push(`${d.droppedCount} dropped`);
+    msg = parts.length ? `Last read: ${parts.join(', ')}` : 'Last read: no body events';
+  }
+  return d.at ? `${msg} · ${formatClock(d.at, { timeZone: v.tz, now: v.now })}` : msg;
+}
+
 /** Update status (busy while a run goes on), when the last reading was, and when the next check is. */
 function renderUpdate(v, entry, busy) {
   const t = (iso) => formatClock(iso, { timeZone: v.tz, now: v.now });
+  const runMode = v.S.settings.runMode || 'play';
+  const nextInfo = runMode === 'stop'
+    ? ' · stopped'
+    : runMode === 'pause'
+      ? ' · paused'
+      : entry.nextCheckAt
+        ? [' · next check ', h('time', { datetime: entry.nextCheckAt }, t(entry.nextCheckAt))]
+        : null;
   return [
     h('button', { type: 'button', class: 'btn primary block block-gap', 'data-key': 'update', 'aria-busy': String(Boolean(busy)), onClick: () => v.store.update('read') },
       busy ? [spinner(), 'Reading…'] : [icon('refresh', { size: 18 }), 'Update status']),
     h('p', { class: 'meta', 'data-testid': 'last-read' }, 'Last read: ',
       entry.lastReadAt ? [h('time', { datetime: entry.lastReadAt }, t(entry.lastReadAt)), ' · ', h('span', { class: 'rel', 'data-iso': entry.lastReadAt }, formatRelative(entry.lastReadAt, v.now))] : 'never',
-      entry.nextCheckAt ? [' · next check ', h('time', { datetime: entry.nextCheckAt }, t(entry.nextCheckAt))] : null),
+      nextInfo),
   ];
 }
 
-/** Reading the chat (Phase 4a): Running or Paused by the person, and how many reads today (each one costs credits). */
+/** Automation controls: Play/Pause/Stop mode, check interval slider, reads count, and last read diagnostic. */
 function renderReading(v, kin, entry) {
-  const paused = v.S.settings.scenePaused;
-  const sc = entry.engine && entry.engine.scene;
-  const n = sc ? sc.readsToday : 0;
+  const runMode = v.S.settings.runMode || 'play';
+  const legacyPaused = runMode === 'play' && v.S.settings.scenePaused;
+  const intervalMin = v.S.settings.dispatchIntervalMin || CHECK_EVERY_MIN;
+  const n = entry.readsToday || 0;
+  const isPlay = runMode === 'play' && !legacyPaused;
+  const isPause = runMode === 'pause' || legacyPaused;
+  const isStop = runMode === 'stop';
+  const stateLabel = isStop ? 'Stopped' : isPause ? 'Paused' : 'Running';
+  const stateClass = isStop ? 'state' : isPause ? 'state paused' : 'state on';
+  const outLabel = h('span', { class: 'auto-value', 'data-testid': 'interval-label' }, formatIntervalMin(intervalMin));
+  const diag = formatReadDiag(entry.readDiag, v);
+  const modeBtn = (key, label, iconName, active, nextMode, nextPaused) => h('button', {
+    type: 'button',
+    class: `btn small${active ? ' primary' : ''}`,
+    'data-key': key,
+    'data-testid': key,
+    'aria-pressed': String(active),
+    onClick: () => v.store.saveSettings({ runMode: nextMode, scenePaused: nextPaused }),
+  }, icon(iconName, { size: 15 }), label);
+
+  let note;
+  if (isStop) note = `Stopped: time frozen, live notes cleared, and nothing asked until you press Start. Reads today: ${n}.`;
+  else if (runMode === 'pause') note = `Paused: time frozen and live notes cleared until you press Resume. Reads today: ${n}.`;
+  else if (legacyPaused) note = `Chat reading paused: needs still change, no reads of ${kin.name} and no notes. Reads today: ${n}.`;
+  else note = `${formatIntervalMin(intervalMin)} while active, stepping to 30–90 min when quiet and 2 h during sleep. Reads today: ${n}.`;
+
+  const stopDrag = () => { v.S.dragging = false; };
   return h('div', { class: 'box', role: 'group', 'aria-labelledby': 'reading-title' },
-    h('div', { class: 'box-head' }, h('span', { id: 'reading-title' }, 'Reading the chat'), h('span', { class: `state${paused ? '' : ' on'}`, 'data-testid': 'reading-state' }, paused ? 'Paused' : 'Running')),
-    h('label', { class: 'check' },
-      h('input', { type: 'checkbox', 'data-key': 'scene-paused', checked: paused || undefined, onChange: (ev) => v.store.saveSettings({ scenePaused: ev.target.checked }) }),
-      h('span', {}, `Pause: no reads of ${kin.name} and no notes`)),
-    h('p', { class: 'help', 'data-testid': 'reads-today' }, `${paused ? 'Paused: the needs still change with time. ' : `Every ${CHECK_EVERY_MIN} min while you chat, then up to 90 min apart; every 2 h while ${kin.name} sleeps. `}Reads today: ${n}.`));
+    h('div', { class: 'box-head' }, h('span', { id: 'reading-title' }, 'Automation'), h('span', { class: stateClass, 'data-testid': 'reading-state' }, stateLabel)),
+    h('div', { class: 'auto-controls', role: 'group', 'aria-label': 'Automation mode' },
+      modeBtn('mode-play', runMode === 'pause' ? 'Resume' : runMode === 'stop' ? 'Start' : 'Play', 'play', isPlay, 'play', false),
+      modeBtn('mode-pause', 'Pause', 'pause', isPause, 'pause', true),
+      modeBtn('mode-stop', 'Stop', 'stop', isStop, 'stop', true)),
+    h('div', { class: 'auto-head' },
+      h('label', { class: 'row-label', for: 'dispatch-interval' }, 'Check interval'),
+      outLabel),
+    h('input', {
+      type: 'range',
+      id: 'dispatch-interval',
+      class: 'ruler',
+      'data-key': 'dispatch-interval',
+      'data-testid': 'dispatch-interval',
+      min: DISPATCH_INTERVAL_MIN,
+      max: DISPATCH_INTERVAL_MAX,
+      step: DISPATCH_INTERVAL_STEP,
+      value: String(intervalMin),
+      'aria-valuetext': formatIntervalMin(intervalMin),
+      onPointerdown: () => { v.S.dragging = true; },
+      onPointerup: stopDrag,
+      onPointercancel: stopDrag,
+      onBlur: stopDrag,
+      onInput: (ev) => {
+        const txt = formatIntervalMin(normalizeDispatchInterval(ev.target.value));
+        outLabel.textContent = txt;
+        ev.target.setAttribute('aria-valuetext', txt);
+      },
+      onChange: (ev) => {
+        v.S.dragging = false;
+        v.store.saveSettings({ dispatchIntervalMin: normalizeDispatchInterval(ev.target.value) });
+      },
+    }),
+    h('div', { class: 'ruler-ends muted' }, h('span', {}, '15 min'), h('span', {}, '2 h')),
+    h('p', { class: 'help', 'data-testid': 'reads-today' }, note),
+    diag ? h('p', { class: 'help', 'data-testid': 'read-diag' }, diag) : null);
 }
 
 /** What the Kin is told: only facts it cannot know by itself, when they change. Never its mood. */
 function renderTelling(v, kin, entry) {
   const on = v.S.settings.tellBody;
+  const intervalMin = v.S.settings.dispatchIntervalMin || CHECK_EVERY_MIN;
   return h('div', { class: 'box', role: 'group', 'aria-labelledby': 'telling-title' },
     h('div', { class: 'box-head' }, h('span', { id: 'telling-title' }, `Telling ${kin.name}`), h('span', { class: `state${on ? ' on' : ''}` }, on ? 'On' : 'Off')),
     h('label', { class: 'check' },
       h('input', { type: 'checkbox', 'data-key': 'tell-body', checked: on || undefined, onChange: (ev) => v.store.saveSettings({ tellBody: ev.target.checked }) }),
       h('span', {}, `Tell ${kin.name} when the body changes`)),
-    h('p', { class: 'help' }, `Only facts ${kin.name} can’t know by themself, and only when they change: a new level, a cold, the cycle, the day while you were away. Never the mood. KinState checks every ${CHECK_EVERY_MIN} minutes.${on ? ` Today: ${entry.tellsToday} update${entry.tellsToday === 1 ? '' : 's'}.` : ''}`));
+    h('p', { class: 'help' }, `Only facts ${kin.name} can’t know by themself, and only when they change: a new level, a cold, the cycle, the day while you were away. Never the mood. KinState checks ${formatIntervalMin(intervalMin).toLowerCase()}.${on ? ` Today: ${entry.tellsToday} update${entry.tellsToday === 1 ? '' : 's'}.` : ''}`));
 }

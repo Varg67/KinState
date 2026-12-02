@@ -12,7 +12,7 @@ import { readBootstrap, readAnswer } from '../src/core/bootstrap.js';
 import { readScene, contactAt } from '../src/core/mood.js';
 import { saneScene, planRead, afterRead, CORRECTIONS_UNTIL, RECENT_H } from '../src/core/scene.js';
 import { bodyNote, awayNote, renewalDue, cycleNote, cycleText, healthNote, physicalNote, physicalText, relationshipsNote, relationshipsText, toldFact, FINE, BODY_KEY, BODY_TTL_HOURS, AWAY_KEY, AWAY_TTL_HOURS, CYCLE_KEY, CYCLE_TTL_HOURS, HEALTH_KEY, HEALTH_TTL_HOURS, PHYSICAL_KEY, PHYSICAL_TTL_HOURS, RELATIONSHIPS_KEY, RELATIONSHIPS_TTL_HOURS } from '../src/core/notes.js';
-import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking, withContact } from '../src/core/tracker.js';
+import { advance, askedKeys, bootstrapRecord, waitingLines, startTracking, resumeFromPause, withContact } from '../src/core/tracker.js';
 import { runAwayAutonomy } from '../src/core/away.js';
 import { zoneOrUtc } from '../src/core/time.js';
 
@@ -22,6 +22,7 @@ const RUN_BUDGET_MS = 100000;
 const RESERVE_MS = 10000;
 const MIN_ASK_MS = 15000;
 const TELL_TIMEOUT_MS = 15000;
+const DISPATCH_EARLY_MS = 90 * 1000;
 /**
  * Kept after the scene read for the notes that follow it (FASE4-B3): the final save's reserve plus one tell's timeout
  * per note due before the ask, at most two, plus one always for the relationships note (the read's own contact can
@@ -101,15 +102,35 @@ function parseStatus(raw) {
 
 // ---------------------------------------------------------------- triggers
 
+function isDispatchDue(engine, now, intervalMin) {
+  if (!intervalMin || intervalMin <= CHECK_EVERY_MIN) return true;
+  if (!engine || engine.pausedAt) return true;
+  const anchor = engine.lastDispatchAt || engine.at;
+  if (!anchor) return true;
+  const anchorMs = Date.parse(anchor);
+  if (!Number.isFinite(anchorMs) || anchorMs > now.getTime()) return true;
+  return now.getTime() >= anchorMs + intervalMin * 60000 - DISPATCH_EARLY_MS;
+}
+
+const nextCheckIso = (now, intervalMin, baseNextCheckAt) => (intervalMin > CHECK_EVERY_MIN
+  ? new Date(now.getTime() + intervalMin * 60000).toISOString()
+  : baseNextCheckAt);
+
 async function scheduled(ctx, status) {
   const id = ctx.settings.kinId;
   if (!id) return ok('No Kin is selected.');
   const entry = status.kins[id] || normalizeEntry(null);
   if (entry.phase === 'new') return ok('Waiting for the first activation.');
-  if (entry.phase === 'bootstrap' && !waitingLines(entry).length) return ok('Waiting for Start tracking.');
+  if (entry.phase === 'bootstrap') {
+    if (ctx.settings.runMode !== 'play') return ok(ctx.settings.runMode === 'stop' ? 'KinState is stopped.' : 'KinState is paused.');
+    if (!waitingLines(entry).length) return ok('Waiting for Start tracking.');
+  }
   const who = await attachedKin(ctx, id, entry);
   if (!who.ok) return who.result;
-  return entry.phase === 'bootstrap' ? askAgain(ctx, who.kin, entry) : check(ctx, who.kin, entry);
+  if (entry.phase === 'bootstrap') return askAgain(ctx, who.kin, entry);
+  if (ctx.settings.runMode === 'pause' || ctx.settings.runMode === 'stop') return handleFrozenMode(ctx, who.kin, entry);
+  if (!isDispatchDue(entry.engine, ctx.clock(), ctx.settings.dispatchIntervalMin)) return ok('Next check is not due yet.');
+  return check(ctx, who.kin, entry);
 }
 
 async function onAction(ctx, status, event) {
@@ -125,7 +146,10 @@ async function onAction(ctx, status, event) {
     if (entry.phase === 'tracking') return ok('Already tracking.');
     return entry.phase === 'bootstrap' ? track(ctx, who.kin, entry) : failed('Ask the first question first.');
   }
-  if (entry.phase === 'tracking') return check(ctx, who.kin, entry);
+  if (entry.phase === 'tracking') {
+    if (ctx.settings.runMode !== 'play') return handleFrozenMode(ctx, who.kin, entry);
+    return check(ctx, who.kin, entry);
+  }
   if (entry.phase === 'bootstrap' && waitingLines(entry).length) return askAgain(ctx, who.kin, entry);
   return failed(entry.phase === 'bootstrap' ? 'Waiting for Start tracking.' : 'Ask the first question first.');
 }
@@ -144,9 +168,84 @@ async function attachedKin(ctx, id, entry) {
 
 // ---------------------------------------------------------------- steps
 
+/** Freezes the clock and revokes live notes once (--ttl 0) when paused or stopped by the person. */
+async function handleFrozenMode(ctx, who, entry) {
+  const mode = ctx.settings.runMode === 'stop' ? 'stop' : 'pause';
+  const now = ctx.clock();
+  const nowIso = now.toISOString();
+  const eng = entry.engine;
+  const toRevoke = [];
+  if (eng && eng.bodyNote) toRevoke.push(BODY_KEY);
+  if (eng && eng.healthNote) toRevoke.push(HEALTH_KEY);
+  if (eng && eng.cycleNote) toRevoke.push(CYCLE_KEY);
+  if (eng && eng.physicalNote) toRevoke.push(PHYSICAL_KEY);
+  if (eng && eng.relationshipsNote) toRevoke.push(RELATIONSHIPS_KEY);
+  if (entry.away && entry.away.toldAt && (!eng || !eng.revokedAt || Date.parse(entry.away.toldAt) > Date.parse(eng.revokedAt))
+    && (now.getTime() - Date.parse(entry.away.toldAt)) < AWAY_TTL_HOURS * 3600e3) {
+    toRevoke.push(AWAY_KEY);
+  }
+  const hasStopCleanup = mode === 'stop' && Boolean((eng && eng.sceneLog && ((eng.sceneLog.pending && eng.sceneLog.pending.length) || eng.sceneLog.activeMeal))
+    || (eng && eng.scene && eng.scene.owed && eng.scene.owed.length)
+    || (eng && eng.awaySince)
+    || (entry.away && !entry.away.toldAt));
+  if (entry.runState === mode && entry.nextCheckAt === null && toRevoke.length === 0 && !hasStopCleanup
+    && (!eng || (eng.pausedAt && (!eng.scene || eng.scene.mode === 'paused')))) {
+    return ok(mode === 'stop' ? 'KinState is stopped.' : 'KinState is paused.');
+  }
+  if ((await standing(ctx, who.id, entry, entry)) === 'gives way') return ok('Another update of this Kin was saved meanwhile.');
+
+  let nextEngine = eng ? { ...eng } : null;
+  const nextNeeds = { ...entry.needs };
+  let nextAway = entry.away;
+  let revoked = 0;
+  for (const key of toRevoke) {
+    if (!await tell(ctx, who, '', key, 0)) continue;
+    revoked += 1;
+    if (!nextEngine) continue;
+    if (key === BODY_KEY) {
+      nextEngine.bodyNote = null;
+      nextEngine.bladderToldAt = null;
+      nextEngine.alcoholTold = FINE;
+      for (const id of Object.keys(nextNeeds)) nextNeeds[id] = { ...nextNeeds[id], told: null };
+    } else if (key === HEALTH_KEY) nextEngine.healthNote = null;
+    else if (key === CYCLE_KEY) nextEngine.cycleNote = null;
+    else if (key === PHYSICAL_KEY) nextEngine.physicalNote = null;
+    else if (key === RELATIONSHIPS_KEY) nextEngine.relationshipsNote = null;
+    else if (key === AWAY_KEY) nextEngine.revokedAt = nowIso;
+  }
+  if (nextEngine) {
+    nextEngine.pausedAt = nextEngine.pausedAt || nowIso;
+    if (revoked === toRevoke.length) nextEngine.revokedAt = nextEngine.revokedAt || nowIso;
+    nextEngine.scene = { ...saneScene(nextEngine.scene, now, ctx.tz), mode: 'paused', nextReadAt: null };
+    if (mode === 'stop') {
+      nextEngine.scene = { ...nextEngine.scene, owed: [] };
+      nextEngine.awaySince = null;
+      if (nextEngine.sceneLog) nextEngine.sceneLog = { ...nextEngine.sceneLog, pending: [], activeMeal: null };
+      if (nextAway && !nextAway.toldAt) nextAway = null;
+    }
+  }
+  const frozen = { ...entry, name: who.name, needs: nextNeeds, away: nextAway, nextCheckAt: null, runState: mode, engine: nextEngine };
+  const saved = await save(ctx, who.id, frozen, entry);
+  if (!saved) return ok('Another update of this Kin was saved meanwhile.');
+  return ok(mode === 'stop'
+    ? (revoked ? 'KinState is stopped; active notes revoked.' : 'KinState is stopped.')
+    : (revoked ? 'KinState is paused; active notes revoked.' : 'KinState is paused.'));
+}
+
 async function check(ctx, who, entry) {
   const now = ctx.clock();
-  const moved = advance({ ...entry, name: who.name }, { profile: profileOf(ctx.settings, who.id), tz: ctx.tz, now, kinId: who.id });
+  const profile = profileOf(ctx.settings, who.id);
+  let baseEntry = entry;
+  if (entry.engine && entry.engine.pausedAt) {
+    baseEntry = resumeFromPause(entry, { profile, tz: ctx.tz, now });
+    if (baseEntry.engine && baseEntry.engine.sceneLog) {
+      baseEntry = {
+        ...baseEntry,
+        engine: { ...baseEntry.engine, sceneLog: { ...baseEntry.engine.sceneLog, checkpoint: checkpointOf(baseEntry.engine, baseEntry.health), marks: [] } },
+      };
+    }
+  }
+  const moved = advance({ ...baseEntry, name: who.name }, { profile, tz: ctx.tz, now, kinId: who.id });
   return readAndTell(ctx, who, moved, entry, now);
 }
 
@@ -215,7 +314,8 @@ async function readAndTell(ctx, who, moved, base, now) {
   const state = await standing(ctx, who.id, e, base);
   if (state === 'gives way') return ok('Another update of this Kin was saved meanwhile.');
   const settings = await readFile(ctx.kin, SETTINGS_FILE, normalizeSettings);
-  const telling = settings.ok && settings.value.tellBody && !settings.value.scenePaused && !ctx.settings.scenePaused;
+  const telling = settings.ok && settings.value.tellBody && !settings.value.scenePaused && !ctx.settings.scenePaused
+    && settings.value.runMode === 'play' && ctx.settings.runMode === 'play';
   const after = ctx.clock();
   // A manual read whose events changed the body and whose save merges over another run's (review L5, re-review N2):
   // the merge keeps that run's body, so the body note is owed to the next start, which tells it from the body that
@@ -229,7 +329,12 @@ async function readAndTell(ctx, who, moved, base, now) {
   });
   // A body or relationships note that found no time goes at the next start, read or not (MEDIUM-5).
   const owed = ['body', 'relationships'].filter((k) => ctx.owed.indexOf(k) >= 0);
-  const told = { ...notes, engine: { .../** @type {any} */ (notes.engine), scene: { .../** @type {any} */ (notes.engine).scene, owed } } };
+  const told = {
+    ...notes,
+    nextCheckAt: nextCheckIso(now, ctx.settings.dispatchIntervalMin, notes.nextCheckAt),
+    runState: 'play',
+    engine: { .../** @type {any} */ (notes.engine), lastDispatchAt: now.toISOString(), scene: { .../** @type {any} */ (notes.engine).scene, owed } },
+  };
   const last = await save(ctx, who.id, told, base, { moodOnly: ctx.manual });
   if (!last) return ok('Another update of this Kin was saved meanwhile.');
   return result;
@@ -599,7 +704,13 @@ async function save(ctx, id, entry, base, { moodOnly = false } = {}) {
     }
     entry = merged;
   }
-  const next = normalizeEntry({ ...entry, rev: rev + 1 });
+  const next = normalizeEntry({
+    ...entry,
+    readsToday: entry.engine && entry.engine.scene ? entry.engine.scene.readsToday : (entry.readsToday || 0),
+    readDiag: (entry.engine && entry.engine.sceneLog && entry.engine.sceneLog.lastReadDiag) || entry.readDiag || null,
+    runState: entry.runState || ctx.settings.runMode || 'play',
+    rev: rev + 1,
+  });
   fresh.kins[id] = next;
   fresh.runVersion = APP_VERSION;
   try { await ctx.kin.put(STATUS_FILE, JSON.stringify(fresh)); } catch (e) { throw new SaveError(`status.json could not be saved: ${serviceProblem(e)}.`); }

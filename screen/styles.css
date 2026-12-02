@@ -127,6 +127,15 @@ button, input, select { font: inherit; color: inherit; }
 .box-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-weight: 650; }
 .state { font-size: .8rem; font-weight: 700; padding: 1px 10px; border-radius: var(--radius-pill); background: var(--line-soft); color: var(--text); }
 .state.on { background: var(--ok-tint); color: var(--ok); }
+.state.paused { background: var(--accent-tint); color: var(--accent-deep); }
+.auto-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.auto-controls .btn { flex: 1 1 auto; min-width: 0; padding-left: 10px; padding-right: 10px; }
+.auto-controls .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-accent); }
+.auto-controls .btn[aria-pressed="true"] .icon { color: var(--on-accent); }
+.auto-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.auto-value { font-weight: 700; color: var(--accent-deep); font-size: .88rem; font-variant-numeric: tabular-nums; }
+.ruler { width: 100%; margin: 6px 0 2px; accent-color: var(--accent); min-height: 24px; cursor: pointer; }
+.ruler-ends { display: flex; justify-content: space-between; font-size: .75rem; }
 
 /* the need detail */
 .hero { display: flex; align-items: center; gap: 14px; padding: 16px 16px 4px; }

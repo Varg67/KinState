@@ -38,28 +38,56 @@ const posix = (p) => p.split(sep).join('/');
  * a regular expression such as /\*[^*]+\*\// cannot be mistaken for a comment. Keeps screen/app.js small for the
  * Kindroid agent that copies it (a test holds it under 120,000 characters).
  */
+function toggleTemplate(line, inTemplate) {
+  let q = inTemplate ? '`' : '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '\\') { i += 1; continue; }
+    if (q) {
+      if (ch === q) q = '';
+    } else if (ch === '/' && line[i + 1] === '/') {
+      break;
+    } else if (ch === '\'' || ch === '"' || ch === '`') {
+      q = ch;
+    }
+  }
+  return q === '`';
+}
+
 export function stripCommentLines(code) {
   const out = [];
   let inBlock = false;
+  let inTemplate = false;
+  const emit = (line) => {
+    if (inTemplate) {
+      out.push(line);
+      inTemplate = toggleTemplate(line, true);
+      return;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    out.push(trimmed);
+    inTemplate = toggleTemplate(trimmed, false);
+  };
   for (const line of code.split('\n')) {
     if (inBlock) {
       const end = line.indexOf('*/');
       if (end === -1) continue;
       inBlock = false;
       const rest = line.slice(end + 2);
-      if (rest.trim()) out.push(rest);
+      if (rest.trim()) emit(rest);
       continue;
     }
-    if (/^\s*\/\//.test(line)) continue;
-    const block = line.match(/^\s*\/\*/);
+    if (!inTemplate && /^\s*\/\//.test(line)) continue;
+    const block = !inTemplate && line.match(/^\s*\/\*/);
     if (block) {
       const end = line.indexOf('*/', block[0].length);
       if (end === -1) { inBlock = true; continue; }
       const rest = line.slice(end + 2);
-      if (rest.trim()) out.push(rest);
+      if (rest.trim()) emit(rest);
       continue;
     }
-    out.push(line);
+    emit(line);
   }
   return out.join('\n');
 }

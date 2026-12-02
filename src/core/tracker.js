@@ -38,7 +38,8 @@ export function emptyEngine() {
     day: null, bodyNote: null, bladderToldAt: null, cycleNote: null, cycleState: null,
     immuneUntil: null, headacheDay: null, allergyDay: null, healthNote: null,
     physical: null, dayExercise: null, soreFrom: null, soreUntil: null, physicalNote: null,
-    relationships: null, relationshipsNote: null, painkillerUntil: null, scene: null, lastTurnHash: null, sceneLog: null,
+    relationships: null, relationshipsNote: null, painkillerUntil: null, scene: null, lastTurnHash: null,
+    lastUserActivityAt: null, awaySince: null, pausedAt: null, revokedAt: null, lastDispatchAt: null, sceneLog: null,
   };
 }
 
@@ -360,4 +361,29 @@ export function startTracking(entry, { profile, tz, now, kinId = null }) {
     needs,
     engine: { ...emptyEngine(), ...(b ? b.body : {}), at, values, lastUserActivityAt: now.toISOString(), awaySince: null },
   }, { profile, tz, now, kinId });
+}
+
+/** Restores a frozen (paused or stopped) entry to active tracking at `now` without replaying frozen time. */
+export function resumeFromPause(entry, { profile, tz, now }) {
+  if (!entry || !entry.engine || !entry.engine.pausedAt) return entry;
+  const nowIso = now.toISOString();
+  const nowMs = now.getTime();
+  const eng = entry.engine;
+  const asleep = isAsleep(now, profile, tz);
+  return {
+    ...entry,
+    runState: 'play',
+    engine: {
+      ...eng,
+      at: nowIso,
+      pausedAt: null,
+      revokedAt: null,
+      lastDispatchAt: null,
+      awaySince: null,
+      lastUserActivityAt: nowIso,
+      asleep,
+      sceneWakeAt: eng.sceneWakeAt && Date.parse(eng.sceneWakeAt) > nowMs ? eng.sceneWakeAt : null,
+      sceneMainUntil: eng.sceneMainUntil && Date.parse(eng.sceneMainUntil) > nowMs ? eng.sceneMainUntil : null,
+    },
+  };
 }

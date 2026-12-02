@@ -1,6 +1,6 @@
 // The screen's state and what changes it: settings.json (written here), status.json (read here, written by the run),
 // the program's action, and which view is open. No page here: `onChange` asks for a render, the announcer speaks.
-import { normalizeSettings, normalizeStatus, normalizeEntry, normalizeProfile, profileOf } from '../core/state.js';
+import { normalizeSettings, normalizeScreenStatus as normalizeStatus, normalizeScreenEntry as normalizeEntry, normalizeProfile, profileOf } from '../core/screenState.js';
 import { SETTINGS_FILE, STATUS_FILE, ACTION } from '../core/constants.js';
 import { deviceTimeZone } from '../core/format.js';
 /** @import { Settings, Status, Entry, Profile } from '../core/state.js' */
@@ -14,7 +14,7 @@ export function initialState(kins) {
   /**
    * @type {{ kins: Who[], kinsKnown: boolean, settings: Settings, status: Status, statusText: string|null,
    *   busy: Object<string, string>, error: { kinId?: string, save?: boolean, text: string }|null, picking: boolean,
-   *   settingsOpen: boolean, view: View, draft: Profile|null, savedAt: string|null }}
+   *   settingsOpen: boolean, dragging: boolean, view: View, draft: Profile|null, savedAt: string|null }}
    */
   const S = {
     kins: kins || [],
@@ -26,6 +26,7 @@ export function initialState(kins) {
     error: null,
     picking: false, // the Kin list is open on the card
     settingsOpen: false,
+    dragging: false, // true while dragging the interval slider so background polls do not interrupt
     view: { name: 'status' },
     draft: null, // the profile being edited (saved with Save profile)
     savedAt: null, // when the profile was last saved, for "Saved"

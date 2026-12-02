@@ -1,9 +1,9 @@
 // The Settings section at the bottom of the main view: the theme, how KinState works and what it keeps, the version.
 import { h } from '../dom.js';
-import { THEMES } from '../../core/state.js';
+import { THEMES } from '../../core/screenState.js';
 import { APP_VERSION } from '../../core/constants.js';
 
-const HOW_IT_WORKS = 'Every 15 minutes, KinState works out the Kin’s body in real time: ten needs, health (a rare cold, flu or upset stomach, headaches, allergy flares) and the cycle, with sleep on the schedule of the Kin’s profile. When a need moves to another band, the Kin is told, as a fact; what to do about it is up to the Kin. The Kin is read every 15 minutes while you chat, less often when the chat is quiet (up to 90 minutes apart), never while it sleeps or while you pause it. The Kin’s mood is read and shown to you only: it is never told back to the Kin. Not yet in this version: what the Kin eats, drinks or does in the chat, and the Kin’s day while you are away. Kept in the app’s files: your settings and each Kin’s profile, the needs and what explains them, and the last mood. The chat is never kept.';
+const HOW_IT_WORKS = 'On your chosen interval (15 minutes to 2 hours), KinState tracks the Kin’s body in real time: ten needs, health (a rare cold, flu or upset stomach, headaches, allergy flares), cycle, fitness and bonds, with sleep on the profile’s schedule. When the Kin acts in chat (eating, drinking, showering, resting), KinState reads it and updates the body; while you are away, the Kin cares for themself off screen and gets a summary on your return. Only perceived facts without raw numbers are sent as notes; pausing or stopping freezes time and revokes active notes. The Kin’s mood is read for you alone and never told back to the Kin. Kept in the app’s files: your settings, profiles, needs and last mood. The chat is never kept.';
 
 function themePicker(v) {
   const pickTheme = (ev) => { v.ui.applyTheme(ev.target.value); v.store.saveSettings({ theme: ev.target.value }); };

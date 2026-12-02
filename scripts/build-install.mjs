@@ -75,9 +75,9 @@ function renderGuide() {
 
 Este arquivo é gerado por \`npm run build\` (\`scripts/build-install.mjs\`): não edite à mão. Versão do app: **${APP_VERSION}**.
 
-> **Antes de instalar:** esta versão ainda não lê o que o Kin faz em cena (comer, beber, tomar banho). As barras só
-> descem, e as notas ao Kin vão piorando com o tempo. Serve para testar a instalação, a primeira ativação, as notas e o
-> mood. Para um teste mais longo, desligue "Tell <nome do Kin> when the body changes" na tela.
+> **Como testar:** você pode ajustar o intervalo de checagem (15 min a 2 h) e usar os botões **Play / Pause / Stop**
+> na tela principal a qualquer momento. Pausar ou parar congela o relógio do corpo e revoga as notas ativas (\`--ttl 0\`).
+> O KinState já lê ações e intenções em cena e cuida das necessidades básicas offscreen enquanto o chat está ausente.
 
 ## O jeito que funciona
 
@@ -121,9 +121,10 @@ ${step.message}
 | --- | --- |
 | \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your physical and daily state …\` | a pergunta da primeira ativação (JSON v2) |
 | \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Some keys of your earlier JSON answer …\` | só as chaves JSON que não deu para ler, perguntadas de novo |
-| \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your own mood …\` | a leitura do mood, a cada 15 minutos |
+| \`Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your own mood …\` | a leitura da cena e do mood, no intervalo configurado (15 min a 2 h enquanto ativo; até 90 min ou 2 h quando quieto/dormindo) |
 | \`[DIRECTIVE — OUT OF CHARACTER] Your previous reply … could not be used\` | a primeira resposta veio em roleplay, e o app perguntou de novo |
-| \`Told your Kin: [body, 9:05 PM] Hunger: hungry (34) …\` | uma nota do corpo (\`--key body --ttl 3\`) |
+| \`Told your Kin: [body, 9:05 PM] Hunger: hungry (last ate 4 h ago) …\` | uma nota do corpo (\`--key body --ttl 3\`, sem números internos crus) ou revogação imediata (\`--ttl 0\`) |
+| \`Told your Kin: [away] While you were away …\` | resumo do que o Kin fez sozinho offscreen, enviado no primeiro retorno ao chat (\`--key away --ttl 4\`) |
 | \`Told your Kin: [cycle] Period due in a few days.\` | uma nota do ciclo (\`--key cycle --ttl 6\`), renovada antes de vencer enquanto vale |
 | \`Waiting for the first activation.\` | o início a cada 15 minutos, sem nada para fazer (não pergunta nada ao Kin) |
 | \`Another update of this Kin was saved meanwhile.\` | duas execuções ao mesmo tempo: a sua ação ganhou |

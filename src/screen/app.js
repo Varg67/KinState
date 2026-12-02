@@ -58,6 +58,7 @@ export async function startApp({ root, channel, kins, clock = () => new Date() }
   };
 
   function render() {
+    if (store.S.dragging) return;
     const now = clock();
     const v = { S: store.S, store, ui, now, tz: safeTimeZone(store.S.settings.tz) };
     const viewKey = JSON.stringify(store.S.view);

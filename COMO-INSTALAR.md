@@ -2,9 +2,9 @@
 
 Este arquivo é gerado por `npm run build` (`scripts/build-install.mjs`): não edite à mão. Versão do app: **0.10.0**.
 
-> **Antes de instalar:** esta versão ainda não lê o que o Kin faz em cena (comer, beber, tomar banho). As barras só
-> descem, e as notas ao Kin vão piorando com o tempo. Serve para testar a instalação, a primeira ativação, as notas e o
-> mood. Para um teste mais longo, desligue "Tell <nome do Kin> when the body changes" na tela.
+> **Como testar:** você pode ajustar o intervalo de checagem (15 min a 2 h) e usar os botões **Play / Pause / Stop**
+> na tela principal a qualquer momento. Pausar ou parar congela o relógio do corpo e revoga as notas ativas (`--ttl 0`).
+> O KinState já lê ações e intenções em cena e cuida das necessidades básicas offscreen enquanto o chat está ausente.
 
 ## O jeito que funciona
 
@@ -15,7 +15,7 @@ O endereço aponta para um **commit**, não para um branch: assim o agente pega 
 - **Mensagens prontas, com o commit preenchido:** depois do push, rode `npm run install-prompt` (ou peça ao Claude para rodar). Ele imprime as mensagens abaixo com o commit e o tamanho e o SHA-256 de cada arquivo.
 - **À mão:** troque `<commit>` pelo hash completo do commit em cada mensagem.
 
-## Os 33 arquivos que o Kindroid usa
+## Os 34 arquivos que o Kindroid usa
 
 ```
 kin.json
@@ -41,6 +41,7 @@ src/core/relationships.js
 src/core/rng.js
 src/core/scene.js
 src/core/sceneQuestion.js
+src/core/screenState.js
 src/core/state.js
 src/core/time.js
 src/core/tracker.js
@@ -53,7 +54,7 @@ sample/settings.json
 sample/status.json
 ```
 
-O resto do repositório (`tests/`, `dev/`, `scripts/`, `docs/`) é só para desenvolver e testar: o Kindroid não precisa. **Para atualizar, mande sempre os 33 juntos**: eles dependem uns dos outros, e uma mistura de arquivos novos e velhos pode quebrar o app.
+O resto do repositório (`tests/`, `dev/`, `scripts/`, `docs/`) é só para desenvolver e testar: o Kindroid não precisa. **Para atualizar, mande sempre os 34 juntos**: eles dependem uns dos outros, e uma mistura de arquivos novos e velhos pode quebrar o app.
 
 ## As mensagens para o agente, em ordem
 
@@ -71,7 +72,7 @@ Open this raw GitHub file: https://raw.githubusercontent.com/Varg67/KinState/<co
 Starting from the same raw GitHub revision, open main.js and follow its local imports. Which file and function handle the screen's action? List the files you successfully opened.
 ```
 
-**Resposta certa:** a função `onAction` em `run/program.js`, e os 24 arquivos: `main.js`, `run/kin.js`, `run/program.js`, `src/core/away.js`, `src/core/bootstrap.js`, `src/core/constants.js`, `src/core/cycle.js`, `src/core/engine.js`, `src/core/errors.js`, `src/core/events.js`, `src/core/health.js`, `src/core/json.js`, `src/core/mood.js`, `src/core/needs.js`, `src/core/notes.js`, `src/core/physical.js`, `src/core/prompts.js`, `src/core/relationships.js`, `src/core/rng.js`, `src/core/scene.js`, `src/core/sceneQuestion.js`, `src/core/state.js`, `src/core/time.js`, `src/core/tracker.js`.
+**Resposta certa:** a função `onAction` em `run/program.js`, e os 25 arquivos: `main.js`, `run/kin.js`, `run/program.js`, `src/core/away.js`, `src/core/bootstrap.js`, `src/core/constants.js`, `src/core/cycle.js`, `src/core/engine.js`, `src/core/errors.js`, `src/core/events.js`, `src/core/health.js`, `src/core/json.js`, `src/core/mood.js`, `src/core/needs.js`, `src/core/notes.js`, `src/core/physical.js`, `src/core/prompts.js`, `src/core/relationships.js`, `src/core/rng.js`, `src/core/scene.js`, `src/core/sceneQuestion.js`, `src/core/screenState.js`, `src/core/state.js`, `src/core/time.js`, `src/core/tracker.js`.
 
 ### 3. Seguir a tela
 
@@ -84,7 +85,7 @@ Open screen/index.html from the same revision and follow its local scripts, styl
 ### 4. Copiar para o projeto do Workshop
 
 ```
-Copy the KinState app from the verified raw GitHub revision into the current Workshop project. Copy exactly these 33 files, each from https://raw.githubusercontent.com/Varg67/KinState/<commit>/<path>, saved at the same path, exactly as downloaded: do not rewrite, shorten or "improve" anything. Keep kin.json at the project root.
+Copy the KinState app from the verified raw GitHub revision into the current Workshop project. Copy exactly these 34 files, each from https://raw.githubusercontent.com/Varg67/KinState/<commit>/<path>, saved at the same path, exactly as downloaded: do not rewrite, shorten or "improve" anything. Keep kin.json at the project root.
 
 kin.json
 package.json
@@ -109,6 +110,7 @@ src/core/relationships.js
 src/core/rng.js
 src/core/scene.js
 src/core/sceneQuestion.js
+src/core/screenState.js
 src/core/state.js
 src/core/time.js
 src/core/tracker.js
@@ -148,9 +150,10 @@ Now reopen these files from the Workshop project, not from GitHub, and report: t
 | --- | --- |
 | `Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your physical and daily state …` | a pergunta da primeira ativação (JSON v2) |
 | `Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Some keys of your earlier JSON answer …` | só as chaves JSON que não deu para ler, perguntadas de novo |
-| `Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your own mood …` | a leitura do mood, a cada 15 minutos |
+| `Asked your Kin: [DIRECTIVE — OUT OF CHARACTER … Report your own mood …` | a leitura da cena e do mood, no intervalo configurado (15 min a 2 h enquanto ativo; até 90 min ou 2 h quando quieto/dormindo) |
 | `[DIRECTIVE — OUT OF CHARACTER] Your previous reply … could not be used` | a primeira resposta veio em roleplay, e o app perguntou de novo |
-| `Told your Kin: [body, 9:05 PM] Hunger: hungry (34) …` | uma nota do corpo (`--key body --ttl 3`) |
+| `Told your Kin: [body, 9:05 PM] Hunger: hungry (last ate 4 h ago) …` | uma nota do corpo (`--key body --ttl 3`, sem números internos crus) ou revogação imediata (`--ttl 0`) |
+| `Told your Kin: [away] While you were away …` | resumo do que o Kin fez sozinho offscreen, enviado no primeiro retorno ao chat (`--key away --ttl 4`) |
 | `Told your Kin: [cycle] Period due in a few days.` | uma nota do ciclo (`--key cycle --ttl 6`), renovada antes de vencer enquanto vale |
 | `Waiting for the first activation.` | o início a cada 15 minutos, sem nada para fazer (não pergunta nada ao Kin) |
 | `Another update of this Kin was saved meanwhile.` | duas execuções ao mesmo tempo: a sua ação ganhou |

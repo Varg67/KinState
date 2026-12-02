@@ -2,7 +2,7 @@
 // profile in Kindroid is never touched.
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
-import { CHOICES } from '../../core/state.js';
+import { CHOICES } from '../../core/screenState.js';
 import { formatClock } from '../../core/format.js';
 import { avatar, backButton, possessive, SHAPE_WORDS } from './common.js';
 

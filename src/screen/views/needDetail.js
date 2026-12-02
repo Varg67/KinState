@@ -80,12 +80,13 @@ function renderRefills(v, needId, n, t) {
 
 function renderTold(v, kin, need, n, t) {
   const max = n.updatesMax === null ? '' : n.updatesToday > n.updatesMax ? ` (${n.updatesMax} at most, plus one urgent note)` : ` of ${n.updatesMax} at most`;
+  const intervalMin = (v.S && v.S.settings && v.S.settings.dispatchIntervalMin) || CHECK_EVERY_MIN;
   return [
     h('h2', { class: 'section-title' }, `What ${kin.name} was told`),
     n.told
       ? fact({ iconName: 'check', label: n.told.at ? `At the ${t(n.told.at)} check` : 'At a check', value: `“${n.told.text}”`, testid: 'need-told' })
       : fact({ iconName: 'check', label: 'Nothing yet', value: `${need.label} has been fine, so nothing was sent.`, testid: 'need-told' }),
-    h('p', { class: 'note' }, `KinState checks every ${CHECK_EVERY_MIN} minutes, so ${kin.name} hears about a change up to ${CHECK_EVERY_MIN} minutes late. ${need.label} updates today: ${n.updatesToday}${max}. ${kin.name} decides what to do about it.`),
+    h('p', { class: 'note' }, `KinState checks every ${intervalMin} minutes, so ${kin.name} hears about a change up to ${intervalMin} minutes late. ${need.label} updates today: ${n.updatesToday}${max}. ${kin.name} decides what to do about it.`),
   ];
 }
 
