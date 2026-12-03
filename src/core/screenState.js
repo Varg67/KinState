@@ -158,7 +158,7 @@ export const refill = (r) => ({ at: isoOrNull(r.at), what: oneLine(r.what, 80), 
 
 const NEED_BANDS = ['ok', 'mild', 'moderate', 'strong'];
 
-export function normalizeNeed(raw) {
+function normalizeNeed(raw) {
   const n = isObj(raw) ? raw : {};
   const textAt = (x) => (isObj(x) && oneLine(x.text, 80) ? { text: oneLine(x.text, 80), at: isoOrNull(x.at) } : null);
   return {
@@ -175,7 +175,7 @@ export function normalizeNeed(raw) {
   };
 }
 
-export function normalizeMood(raw) {
+function normalizeMood(raw) {
   if (!isObj(raw)) return null;
   const mood = typeof raw.mood === 'string' ? raw.mood.trim().toLowerCase() : '';
   if (MOODS.indexOf(mood) < 0) return null;
@@ -188,7 +188,7 @@ export function normalizeMood(raw) {
   };
 }
 
-export function normalizeAway(raw) {
+function normalizeAway(raw) {
   if (!isObj(raw)) return null;
   const items = list(raw.items).filter(isObj).map((x) => ({
     at: isoOrNull(x.at), until: isoOrNull(x.until), kind: oneLine(x.kind, 20) || 'other',
@@ -229,7 +229,7 @@ export const SHAPES = CHOICES.bodyShape;
 export const FIT_BANDS = CHOICES.activityLevel;
 export const TREND_DIRS = { shape: ['looser', 'tighter', 'toned', 'less_toned'], band: ['fitter', 'less_fit'] };
 
-export function normalizePhysicalEntry(raw) {
+function normalizePhysicalEntry(raw) {
   if (!isObj(raw) || FIT_BANDS.indexOf(raw.band) < 0) return null;
   const dirs = [...TREND_DIRS.shape, ...TREND_DIRS.band];
   return {
@@ -244,7 +244,7 @@ export function normalizePhysicalEntry(raw) {
 }
 
 const FLOWS = ['heavy', 'light'];
-export function normalizeCycleEntry(raw) {
+function normalizeCycleEntry(raw) {
   if (!isObj(raw) || !Object.prototype.hasOwnProperty.call(CYCLE_PHASES, raw.phase)) return null;
   const p = isObj(raw.pregnancy) ? raw.pregnancy : null;
   return {
@@ -263,7 +263,7 @@ export const REL_TYPES = CHOICES.relationshipType;
 export const REL_DURATIONS = ['new', 'established', 'long_term', 'deep_history'];
 const BOND_BANDS = ['solid', 'cooling', 'strained', 'breaking'];
 
-export function normalizeRelationshipEntry(raw) {
+function normalizeRelationshipEntry(raw) {
   if (!isObj(raw) || REL_TYPES.indexOf(raw.type) < 0) return null;
   return {
     type: raw.type,
@@ -278,7 +278,7 @@ export function normalizeRelationshipEntry(raw) {
 }
 
 /** The last contact reading, or null. `same`: the chat's newest message was unchanged since the read before. */
-export function normalizeContact(raw) {
+function normalizeContact(raw) {
   if (!isObj(raw) || !isoOrNull(raw.readAt)) return null;
   return { lastAt: isoOrNull(raw.lastAt), readAt: raw.readAt, none: raw.none === true, same: raw.same === true };
 }

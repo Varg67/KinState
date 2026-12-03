@@ -590,7 +590,7 @@ const kins = {};
 if (isObj(o.kins)) for (const [id, e] of Object.entries(o.kins)) if (id) kins[id] = normalizeScreenEntry(e);
 return { v: 1, runVersion: typeof o.runVersion === 'string' ? o.runVersion : null, kins };
 }
-return { THEMES, RUN_MODES, DISPATCH_INTERVAL_MIN, DISPATCH_INTERVAL_MAX, DISPATCH_INTERVAL_STEP, DEFAULT_DISPATCH_INTERVAL_MIN, CHOICES, PROFILE_DEFAULTS, isObj, parse, oneLine, isoOrNull, oneOf, int, nonNeg, clock, day, list, normalizeDispatchInterval, normalizeProfile, normalizeSettings, profileOf, refill, normalizeNeed, normalizeMood, normalizeAway, normalizeHealth, SHAPES, FIT_BANDS, TREND_DIRS, normalizePhysicalEntry, normalizeCycleEntry, REL_TYPES, REL_DURATIONS, normalizeRelationshipEntry, normalizeContact, normalizeReadDiag, normalizeScreenEntry, normalizeScreenStatus };
+return { THEMES, RUN_MODES, DISPATCH_INTERVAL_MIN, DISPATCH_INTERVAL_MAX, DISPATCH_INTERVAL_STEP, DEFAULT_DISPATCH_INTERVAL_MIN, CHOICES, PROFILE_DEFAULTS, isObj, parse, oneLine, isoOrNull, oneOf, int, nonNeg, clock, day, list, normalizeDispatchInterval, normalizeProfile, normalizeSettings, profileOf, refill, normalizeHealth, SHAPES, FIT_BANDS, TREND_DIRS, REL_TYPES, REL_DURATIONS, normalizeReadDiag, normalizeScreenEntry, normalizeScreenStatus };
 });
 
 __def("src/screen/announcer.js", function () {

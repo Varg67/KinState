@@ -1,6 +1,6 @@
 // What KinState tells the Kin: only facts that depend on time passed and are about the body or the world. Never the mood.
 // One note per theme, sent with `kin tell --key <theme> --ttl <hours>`:
-//   [body, 9:05 PM] Bladder: at the limit (12) · Hunger: hungry (34, last ate 4 h ago)
+//   [body, 9:05 PM] Bladder: at the limit · Hunger: hungry (last ate 4 h ago)
 //   [cycle] Period, day 1: heavy flow, cramps.
 //   [health] A cold (day 2 of 4), at its peak: runny nose, blocked nose, sneezing, low energy.
 //   [physical] Sore muscles from a hard workout.
